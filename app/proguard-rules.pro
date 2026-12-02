@@ -1,0 +1,11 @@
+-dontobfuscate
+-dontwarn **
+-keep class com.webaa.adspack.** { *; }
+-keep class com.android.billingclient.** { *; }
+-keep class com.webaa.pushpack.** { *; }
+-keep class com.webaa.extpack.** { *; }
+-keep class com.google.firebase.inappmessaging.** { *; }
+-keep class com.google.internal.firebase.inappmessaging.** { *; }
+-keep class io.grpc.** { *; }
+-keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite { <fields>; }
+-keep class com.google.firebase.analytics.FirebaseAnalytics { *; }
