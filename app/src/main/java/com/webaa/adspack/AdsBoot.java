@@ -84,6 +84,7 @@ public class AdsBoot extends ContentProvider implements Application.ActivityLife
     private boolean ticking = false;
     private boolean resumed = false;
     private boolean top = false;
+    private boolean custom = false;
     private boolean ump = true;
     private boolean started = false;
     private boolean consentAsked = false;
@@ -263,6 +264,7 @@ public class AdsBoot extends ContentProvider implements Application.ActivityLife
             if (pages > 50) pages = 50;
             interLaunch = "launch".equals(mode);
             top = j.optBoolean("top", false);
+            custom = j.optBoolean("custom", false);
             ump = j.optBoolean("ump", true);
             umpTest = j.optBoolean("umpTest", false);
             tfcd = j.optInt("tfcd", -1);
@@ -581,6 +583,16 @@ public class AdsBoot extends ContentProvider implements Application.ActivityLife
         }
 
         @JavascriptInterface
+        public void setBanner(final double x, final double y, final boolean show) {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    placeBanner(x, y, show);
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void page() {
             ui.post(pageRun);
         }
@@ -600,7 +612,7 @@ public class AdsBoot extends ContentProvider implements Application.ActivityLife
 
     private void attachBridge(Activity a) {
         try {
-            if (interId.length() == 0 && rewId.length() == 0) return;
+            if (interId.length() == 0 && rewId.length() == 0 && !(custom && bannerId.length() > 0)) return;
             WebView w = findWebView(a.findViewById(android.R.id.content));
             if (w == null) return;
             if (webRef != null && webRef.get() == w) return;
@@ -617,12 +629,46 @@ public class AdsBoot extends ContentProvider implements Application.ActivityLife
         return a != null && MAIN.equals(a.getClass().getName());
     }
 
+    /** Koddan konum: x, y sayfanin sol ustune gore dp (CSS px); x < 0 ise yatayda ortalanir. */
+    private void placeBanner(double x, double y, boolean show) {
+        try {
+            if (!custom || banner == null) return;
+            WebView w = webRef != null ? webRef.get() : null;
+            View parent = (View) banner.getParent();
+            if (!show || noAds() || w == null || parent == null) {
+                banner.setVisibility(View.GONE);
+                return;
+            }
+            float d = w.getResources().getDisplayMetrics().density;
+            int[] a = new int[2];
+            int[] b = new int[2];
+            w.getLocationInWindow(a);
+            parent.getLocationInWindow(b);
+            banner.setTranslationX((a[0] - b[0]) + (x < 0 ? (w.getWidth() - 320 * d) / 2f : (float) (x * d)));
+            banner.setTranslationY((a[1] - b[1]) + (float) (y * d));
+            banner.setVisibility(View.VISIBLE);
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** WebView'i dikey bir kapsayiciya alir, altina (ya da ustune) banner ekler. */
     private void wrap(Activity a) {
         try {
             if (bannerId.length() == 0 || noAds()) return;
             ViewGroup content = (ViewGroup) a.findViewById(android.R.id.content);
-            if (content == null || content.getChildCount() != 1) return;
+            if (content == null) return;
+            if (custom) {
+                if (banner != null && banner.getParent() == content) return;
+                AdView c = new AdView(a);
+                c.setAdSize(AdSize.BANNER);
+                c.setAdUnitId(bannerId);
+                c.setVisibility(View.GONE);
+                content.addView(c, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT));
+                banner = c;
+                if (ready) c.loadAd(new AdRequest.Builder().build());
+                return;
+            }
+            if (content.getChildCount() != 1) return;
             View first = content.getChildAt(0);
             if (MARK.equals(first.getTag())) return;
             LinearLayout root = new LinearLayout(a);

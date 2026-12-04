@@ -20,6 +20,7 @@ import org.json.JSONObject;
 
 /**
  * Uzaktan guncelleme duyurusu. Sahibinin GitHub Pages'te yayinladigi kucuk surum.json dosyasini okur:
+ *   link                : (istege bagli) APK indirme adresi; varsa Guncelle Play yerine bunu acar
  *   latest {code, name} : en yeni surum; kodu bu uygulamanin surum kodundan buyukse "Yeni surum var" penceresi (Sonra ile kapanir)
  *   min                 : en dusuk desteklenen surum kodu; bunun altindaysa kapatilamayan "Devam etmek icin guncelle" ekrani
  *   notice {id, kind, title, text} : duyuru ya da bakim mesaji; ayni kimlik bir kez gosterilir
@@ -244,6 +245,15 @@ public final class Upd {
     }
 
     private static void openStore(Activity a) {
+        try {
+            // APK olarak dagitilan uygulama: dosyadaki https baglantisi (indirme adresi) acilir
+            String lk = data == null ? "" : clip(data.optString("link", ""), 500);
+            if (lk.regionMatches(true, 0, "https://", 0, 8)) {
+                a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(lk)));
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
         String p = a.getPackageName();
         try {
             a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + p)));
