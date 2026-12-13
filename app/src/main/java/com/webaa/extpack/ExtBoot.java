@@ -78,6 +78,8 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
     static volatile String pendingLink = null;
     /** Video indirme bildirimine dokunuldu: sayfada Video indirici acilir. */
     static volatile boolean pendingVi = false;
+    /** Fotograf secimi istenen baglanti (bildirimdeki "Sec"). */
+    static volatile String pendingPick = null;
 
     private static volatile ExtBoot self = null;
     private static WeakReference<Activity> front = null;
@@ -345,7 +347,8 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
         if (w == null) return;
         if (pendingVi) {
             pendingVi = false;
-            openVideo(w, 0);
+            openVideo(w, pendingPick, 0);
+            pendingPick = null;
             if (pendingUrl == null && pendingLink == null) return;
         }
         final String url = pendingUrl;
@@ -357,19 +360,19 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
     }
 
     /** Sayfa hazir olunca Video indiriciyi acar; uygulama kapaliyken dokunulduysa yuklenmesini bekler. */
-    private void openVideo(final WebView w, final int tries) {
+    private void openVideo(final WebView w, final String pick, final int tries) {
         later(new Runnable() {
             @Override
             public void run() {
                 try {
                     if (!ready(w) && tries < 50) {
-                        openVideo(w, tries + 1);
+                        openVideo(w, pick, tries + 1);
                         return;
                     }
-                    w.evaluateJavascript("!!(window.__w2aVi&&(window.__w2aVi(),1))", new android.webkit.ValueCallback<String>() {
+                    w.evaluateJavascript("!!(window.__w2aVi&&(window.__w2aVi(" + (pick == null ? "" : JSONObject.quote(pick)) + "),1))", new android.webkit.ValueCallback<String>() {
                         @Override
                         public void onReceiveValue(String r) {
-                            if (!"true".equals(r) && tries < 60) openVideo(w, tries + 1);
+                            if (!"true".equals(r) && tries < 60) openVideo(w, pick, tries + 1);
                         }
                     });
                 } catch (Throwable ignored) {

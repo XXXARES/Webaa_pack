@@ -65,6 +65,33 @@ public class ShareBridge {
         });
     }
 
+    /* Inen dosyalari "sununla paylas" penceresiyle gonderir. uris: content:// adreslerinin JSON dizisi. */
+    @JavascriptInterface
+    public boolean share(String uris, String mime) {
+        try {
+            JSONArray list = new JSONArray(uris);
+            java.util.ArrayList<Uri> out = new java.util.ArrayList<Uri>();
+            for (int i = 0; i < list.length(); i++) {
+                Uri u = Uri.parse(list.getString(i));
+                if (!"content".equals(u.getScheme())) return false;
+                a.getContentResolver().openFileDescriptor(u, "r").close();   // dosya silinmisse false
+                out.add(u);
+            }
+            if (out.isEmpty()) return false;
+            Intent send = new Intent(out.size() > 1 ? Intent.ACTION_SEND_MULTIPLE : Intent.ACTION_SEND).setType(mime);
+            if (out.size() > 1) send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, out);
+            else send.putExtra(Intent.EXTRA_STREAM, out.get(0));
+            android.content.ClipData clip = android.content.ClipData.newRawUri("", out.get(0));
+            for (int i = 1; i < out.size(); i++) clip.addItem(new android.content.ClipData.Item(out.get(i)));
+            send.setClipData(clip);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            a.startActivity(Intent.createChooser(send, "Payla\u015f"));
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     @JavascriptInterface
     public void play(final String uri) {
         a.runOnUiThread(new Runnable() {
