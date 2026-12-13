@@ -223,6 +223,7 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
             if (notif || fcm) w.addJavascriptInterface(new Js(a), "WebaaAndroid");
             if (edge) {
                 w.addJavascriptInterface(new Insets(), "WebaaInsetsNative");
+        w.addJavascriptInterface(new ShareBridge(a), "WebaaShare");
                 watchInsets(a, w);
             }
             webRef = new WeakReference<WebView>(w);
