@@ -10,6 +10,7 @@ public class OpenActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         try {
+            if (getIntent() != null && getIntent().getBooleanExtra("vi", false)) ExtBoot.pendingVi = true;
             String u = getIntent() != null ? getIntent().getStringExtra("url") : null;
             // Push baglantisi, bildirime kapaliyken dokunulmus gibi ayni kurallarla acilir (Links)
             if (u != null && getIntent().getBooleanExtra("push", false)) ExtBoot.pendingLink = u;

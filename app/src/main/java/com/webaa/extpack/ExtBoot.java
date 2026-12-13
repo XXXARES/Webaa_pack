@@ -56,6 +56,7 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
     private boolean fcm = false;
     private boolean seg = false;
     private boolean edge = false;
+    private boolean share = false;
     private boolean bg = false;
     private boolean link = false;
     private String dlScheme = "";
@@ -75,6 +76,8 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
     static volatile String pendingUrl = null;
     /** Deep Link ya da Push baglantisi: Links kurallariyla acilir ve sayfaya "webaa-deeplink" olayi gider. */
     static volatile String pendingLink = null;
+    /** Video indirme bildirimine dokunuldu: sayfada Video indirici acilir. */
+    static volatile boolean pendingVi = false;
 
     private static volatile ExtBoot self = null;
     private static WeakReference<Activity> front = null;
@@ -123,6 +126,7 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
             fcm = j.optBoolean("fcm", false);
             seg = j.optBoolean("seg", false);
             edge = j.optBoolean("edge", false);
+            share = j.optBoolean("share", false);
             bg = j.optBoolean("bg", false);
             splashMs = Math.max(0L, Math.min(j.optLong("splash", 0L), 15000L));
             link = j.optBoolean("link", false);
@@ -133,7 +137,7 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
             spa = j.optBoolean("spa", false) && site.length() == 0 && Build.VERSION.SDK_INT >= 26;
             analytics = j.optBoolean("analytics", false) && fcm;
             upd = j.optString("upd", "");
-            return bio || notif || fcm || seg || edge || bg || link || spa || upd.length() > 0;
+            return share || bio || notif || fcm || seg || edge || bg || link || spa || upd.length() > 0;
         } catch (Throwable e) {
             return false;
         }
@@ -215,15 +219,15 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
     private void attach(Activity a) {
         try {
             if (a == null || !MAIN.equals(a.getClass().getName())) return;
-            if (!bio && !notif && !fcm && !edge && !link && !spa) return;
+            if (!share && !bio && !notif && !fcm && !edge && !link && !spa) return;
             WebView w = findWebView(a.findViewById(android.R.id.content));
             if (w == null) return;
             if (webRef != null && webRef.get() == w) return;
             if (bio) w.addJavascriptInterface(new BioBridge(a, w), "WebaaBioNative");
             if (notif || fcm) w.addJavascriptInterface(new Js(a), "WebaaAndroid");
+            if (share) w.addJavascriptInterface(new ShareBridge(a), "WebaaShare");
             if (edge) {
                 w.addJavascriptInterface(new Insets(), "WebaaInsetsNative");
-        w.addJavascriptInterface(new ShareBridge(a), "WebaaShare");
                 watchInsets(a, w);
             }
             webRef = new WeakReference<WebView>(w);
@@ -336,15 +340,42 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
     }
 
     private void openPending(Activity a) {
-        if ((pendingUrl == null && pendingLink == null) || !MAIN.equals(a.getClass().getName())) return;
+        if ((pendingUrl == null && pendingLink == null && !pendingVi) || !MAIN.equals(a.getClass().getName())) return;
         WebView w = findWebView(a.findViewById(android.R.id.content));
         if (w == null) return;
+        if (pendingVi) {
+            pendingVi = false;
+            openVideo(w, 0);
+            if (pendingUrl == null && pendingLink == null) return;
+        }
         final String url = pendingUrl;
         final String ln = pendingLink;
         pendingUrl = null;
         pendingLink = null;
         if (ln != null) whenReady(a, w, ln, 0);
         else navigate(w, url, 0);
+    }
+
+    /** Sayfa hazir olunca Video indiriciyi acar; uygulama kapaliyken dokunulduysa yuklenmesini bekler. */
+    private void openVideo(final WebView w, final int tries) {
+        later(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (!ready(w) && tries < 50) {
+                        openVideo(w, tries + 1);
+                        return;
+                    }
+                    w.evaluateJavascript("!!(window.__w2aVi&&(window.__w2aVi(),1))", new android.webkit.ValueCallback<String>() {
+                        @Override
+                        public void onReceiveValue(String r) {
+                            if (!"true".equals(r) && tries < 60) openVideo(w, tries + 1);
+                        }
+                    });
+                } catch (Throwable ignored) {
+                }
+            }
+        }, 300L);
     }
 
     /** Sayfa (ve varsa acilis ekrani, web adresi yonlendirmesi) bitti mi? */

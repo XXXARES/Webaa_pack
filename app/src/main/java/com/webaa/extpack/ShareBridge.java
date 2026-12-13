@@ -46,6 +46,25 @@ public class ShareBridge {
         }
     }
 
+    /* Android 13+: bildirim iznini bir kez sorar (paylasim bildirimleri icin). */
+    @JavascriptInterface
+    public void askNotif() {
+        a.runOnUiThread(new Runnable() {
+            public void run() {
+                try {
+                    String p = "android.permission.POST_NOTIFICATIONS";
+                    SharedPreferences s = a.getSharedPreferences("webaa_share", 0);
+                    if (android.os.Build.VERSION.SDK_INT >= 33 && !s.getBoolean("asked", false)
+                            && a.checkSelfPermission(p) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        s.edit().putBoolean("asked", true).apply();
+                        a.requestPermissions(new String[] { p }, 5);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
     @JavascriptInterface
     public void play(final String uri) {
         a.runOnUiThread(new Runnable() {
