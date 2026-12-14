@@ -358,9 +358,11 @@ public class ShareActivity extends Activity {
             byte[] buf = new byte[8192];
             for (int n; (n = in.read(buf)) > 0 && out.size() < 4000000; ) out.write(buf, 0, n);
             in.close();
+            diag(url, agent, out.toString("UTF-8"));
             return out.toString("UTF-8").replaceAll("\\\\+/", "/").replaceAll("\\\\+u0026", "&")
                     .replaceAll("\\\\+\"", "\"").replace("&amp;", "&");
         } catch (Exception e) {
+            diag(url, agent, "HATA " + e);
             return "";
         }
     }
@@ -385,8 +387,11 @@ public class ShareActivity extends Activity {
             byte[] buf = new byte[8192];
             for (int n; (n = in.read(buf)) > 0 && out.size() < 6000000; ) out.write(buf, 0, n);
             in.close();
-            return out.toString("UTF-8");
+            String body = out.toString("UTF-8");
+            diag(url, agent, body);
+            return body;
         } catch (Exception e) {
+            diag(url, agent, "HATA " + e);
             return "";
         }
     }
@@ -481,6 +486,35 @@ public class ShareActivity extends Activity {
     static String threadsEmbed(String link, String code) {
         String p = threadsPost(link);
         return p.contains("/post/") ? p + "/embed" : "https://www.threads.com/t/" + code + "/embed";
+    }
+
+    /* Hata raporu: cekilen sayfalar (oturum ve cerez kullanilmadan alinir) */
+    static final StringBuffer DIAG = new StringBuffer();
+
+    static void diag(String url, String agent, String body) {
+        if (DIAG.length() > 1500000) return;
+        DIAG.append("\n\n===== ").append(url).append("\nagent: ").append(agent)
+                .append("\nuzunluk: ").append(body.length()).append("\n")
+                .append(body.length() > 250000 ? body.substring(0, 250000) : body);
+    }
+
+    static boolean report(Context c, String link, String why) {
+        try {
+            String text = "baglanti: " + link + "\nneden: " + why + "\nandroid: " + Build.VERSION.SDK_INT + DIAG;
+            String name = "Webaa_hata_" + System.currentTimeMillis() / 1000 + ".txt";
+            if (Build.VERSION.SDK_INT < 29) return false;
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put("_display_name", name);
+            v.put("mime_type", "text/plain");
+            v.put("relative_path", "Download/Webaa");
+            Uri u = c.getContentResolver().insert(Uri.parse("content://media/external/downloads"), v);
+            java.io.OutputStream out = c.getContentResolver().openOutputStream(u);
+            out.write(text.getBytes("UTF-8"));
+            out.close();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static JSONObject meta(String link, boolean threads) throws Exception {
@@ -722,6 +756,11 @@ public class ShareActivity extends Activity {
         } catch (Exception first) {
             String host = new URL(link).getHost().toLowerCase(java.util.Locale.ROOT);
             boolean threads = host.endsWith("threads.net") || host.endsWith("threads.com");
+            if (host.endsWith("snapchat.com")) {
+                String v = web(link);
+                if (v.length() == 0) throw first;
+                return shape(Long.toString(1000000000L + (link.hashCode() & 0xffffffffL)), "", "", "", v, "", new JSONArray());
+            }
             if (!threads && !host.endsWith("instagram.com")) throw first;
             String code = find(link, "/(?:p|reel|reels|tv|post|t)/([A-Za-z0-9_-]+)");
             if (code.length() == 0) code = find(http(link)[1], "/(?:p|reel|reels|tv|post|t)/([A-Za-z0-9_-]+)");
@@ -736,6 +775,7 @@ public class ShareActivity extends Activity {
 
     static void download(Context c, String link, int nid, boolean all, AtomicBoolean stop) {
         try {
+            DIAG.setLength(0);
             JSONObject d = resolveOrWeb(link);
             String id = d.optString("id", "" + System.currentTimeMillis()).replaceAll("\\W", "");
             JSONArray pics = d.optJSONArray("images");
@@ -832,6 +872,8 @@ public class ShareActivity extends Activity {
                 manager(c).cancel(nid);
                 String why = link.contains("threads.") || link.contains("instagram.") || link.contains("snapchat.")
                         ? "Video indirilemedi (" + e.getMessage() + ")" : "Video indirilemedi";
+                if (!why.equals("Video indirilemedi") && report(c, link, String.valueOf(e)))
+                    why += " - rapor: Download/Webaa";
                 notice(c, nid, why, false);
                 toast(c, why);
             }
