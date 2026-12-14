@@ -226,7 +226,46 @@ public class ShareActivity extends Activity {
     }
 
     /* Her platformun cevabini TikTok (tikwm) ile ayni bicime cevirir. */
+    static boolean isShare(String link) {
+        return link.matches("(?i)https://(www\\.)?threads\\.(com|net)/share/.*");
+    }
+
+    /* threads.com/share/... baglantisinin asil gonderi adresi; bulunamazsa "" */
+    static String threadsShare(String link) {
+        String post = "threads\\.(?:com|net)/@[A-Za-z0-9._]+/post/[A-Za-z0-9_-]+";
+        String[] agents = { MOBILE, "facebookexternalhit/1.1",
+                "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "curl/8.0" };
+        for (String agent : agents) {
+            try {
+                HttpURLConnection h = (HttpURLConnection) new URL(link).openConnection();
+                h.setConnectTimeout(8000);
+                h.setReadTimeout(10000);
+                h.setRequestProperty("User-Agent", agent);
+                InputStream in = h.getInputStream();
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                for (int n; (n = in.read(buf)) > 0 && out.size() < 3000000; ) out.write(buf, 0, n);
+                in.close();
+                String end = h.getURL().toString();
+                String body = out.toString("UTF-8").replace("\\/", "/").replace("\\u0040", "@").replace("&#064;", "@")
+                        .replace("&#x40;", "@");
+                diag(end, agent, body);
+                String found = find(end, "(" + post + ")");
+                if (found.length() == 0)
+                    found = find(body, "(?:og:url|canonical|al:android:url|al:ios:url)\"[^>]{0,80}?(" + post + ")");
+                if (found.length() > 0) return "https://www." + found;
+            } catch (Exception e) {
+                diag(link, agent, "HATA " + e);
+            }
+        }
+        return "";
+    }
+
     static JSONObject resolve(String link) throws Exception {
+        if (isShare(link)) {
+            String real = threadsShare(link);
+            if (real.length() > 0) link = real;
+        }
         String host = new URL(link).getHost().toLowerCase(java.util.Locale.ROOT);
         if (host.endsWith("tiktok.com")) {
             return new JSONObject(http("https://www.tikwm.com/api/?hd=1&url=" + URLEncoder.encode(link, "UTF-8"))[0])
@@ -601,6 +640,27 @@ public class ShareActivity extends Activity {
     }
 
     /* Snapchat: herkese acik Spotlight ve hikayeler (sayfadaki __NEXT_DATA__ verisi) */
+    static final String MOBILE = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36";
+
+    /* Snapchat'in yeni sayfalari: VideoObject verisi. Yalnizca kimligi eslesen video alinir. */
+    static JSONObject snapObject(String html, String id) {
+        String start = "self.__next_f.push([1,\"";
+        for (int a = html.indexOf(start); a >= 0; a = html.indexOf(start, a + 1)) {
+            int from = a + start.length();
+            int end = html.indexOf("\"])</scr" + "ipt>", from);
+            if (end < 0) break;
+            String part = html.substring(from, end);
+            if (!part.startsWith("{") || !part.contains("VideoObject") || !part.contains(id)) continue;
+            try {
+                JSONObject o = new JSONObject(new JSONArray("[\"" + part + "\"]").getString(0));
+                if ((o.optString("url") + " " + o.optString("embedUrl")).contains(id)
+                        && o.optString("contentUrl").startsWith("https://")) return o;
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
     private static JSONObject snap(String link) throws Exception {
         String url = link;
         if (!url.contains("/spotlight/")) {
@@ -609,7 +669,30 @@ public class ShareActivity extends Activity {
             } catch (Exception ignored) {
             }
         }
-        String html = raw(url, "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36");
+        String path = url.split("[?#]")[0].replaceAll("/(embed)?$", "");
+        String key = path.substring(path.lastIndexOf('/') + 1);
+        if (key.length() > 30) {   // tek bir paylasimin baglantisi
+            String[] pages = { url, "https://www.snapchat.com/spotlight/" + key,
+                    "https://www.snapchat.com/spotlight/" + key + "/embed" };
+            for (String page : pages) {
+                String html = raw(page, MOBILE);
+                JSONObject o = snapObject(html, key);
+                String video = o == null ? "" : o.optString("contentUrl");
+                if (video.length() == 0 && find(html, "property=\"og:url\"[^>]*content=\"([^\"]+)\"").contains(key))
+                    video = find(html, "property=\"og:video(?::secure_url)?\"[^>]*content=\"(https://[^\"]+)\"")
+                            .replace("&amp;", "&");
+                if (video.length() == 0) continue;
+                String user = find(url, "/@([A-Za-z0-9._-]+)");
+                return shape(Long.toString(1000000000L + (key.hashCode() & 0xffffffffL)), "", user, user, video,
+                        o == null ? "" : o.optString("thumbnailUrl"), new JSONArray());
+            }
+            if (!url.contains("/add/")) throw new Exception("bu paylasim sayfada yok");
+        }
+        return snapPage(url);
+    }
+
+    private static JSONObject snapPage(String url) throws Exception {
+        String html = raw(url, MOBILE);
         boolean spot = url.contains("/spotlight/") || html.contains("snapchat.com/spotlight/");
         String video = "", cover = "", user = "";
         JSONArray pics = new JSONArray();
@@ -684,17 +767,20 @@ public class ShareActivity extends Activity {
 
     /* Son care: gonderiyi gizli bir tarayicida acip video etiketindeki adresi okur.
        Yalnizca arka plan indirmesinden cagrilir (sayfa kopruyu beklerken calisamaz). */
-    static String web(final String url) throws Exception {
+    static String web(String url) throws Exception {
+        return web(url, "(function(){var v=document.querySelector('video');"
+                + "if(v){var s=v.currentSrc||v.src||'';if(s.indexOf('https://')===0)return s;v.muted=true;v.play();}"
+                + "var b=document.querySelector('[aria-label=\"Play\"],.EmbeddedMediaImage,.Embed [role=button]');"
+                + "if(b)b.click();return '';})()");
+    }
+
+    static String web(final String url, final String js) throws Exception {
         final Context c = APP;
         if (c == null) return "";
         final Handler main = new Handler(Looper.getMainLooper());
         final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
         final String[] found = { "" };
         final android.webkit.WebView[] view = { null };
-        final String js = "(function(){var v=document.querySelector('video');"
-                + "if(v){var s=v.currentSrc||v.src||'';if(s.indexOf('https://')===0)return s;v.muted=true;v.play();}"
-                + "var b=document.querySelector('[aria-label=\"Play\"],.EmbeddedMediaImage,.Embed [role=button]');"
-                + "if(b)b.click();return '';})()";
         main.post(new Runnable() {
             public void run() {
                 try {
@@ -756,8 +842,14 @@ public class ShareActivity extends Activity {
         } catch (Exception first) {
             String host = new URL(link).getHost().toLowerCase(java.util.Locale.ROOT);
             boolean threads = host.endsWith("threads.net") || host.endsWith("threads.com");
+            if (isShare(link)) {
+                String real = web(link, "location.pathname.indexOf('/post/')>0?location.origin+location.pathname:''");
+                if (real.length() == 0) throw first;
+                return resolveOrWeb(real);
+            }
             if (host.endsWith("snapchat.com")) {
-                String v = web(link);
+                // profil sayfasinda ilk video baska bir paylasim olabilir; yalnizca Spotlight adresinde dene
+                String v = link.contains("/spotlight/") ? web(link) : "";
                 if (v.length() == 0) throw first;
                 return shape(Long.toString(1000000000L + (link.hashCode() & 0xffffffffL)), "", "", "", v, "", new JSONArray());
             }
