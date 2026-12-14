@@ -204,7 +204,7 @@ public class ShareActivity extends Activity {
 
     /* Desteklenen baglanti: TikTok, X (Twitter), Pinterest */
     static final Pattern LINK = Pattern.compile(
-            "https?://([a-z0-9-]+\\.)*(tiktok\\.com|twitter\\.com|x\\.com|pin\\.it|pinterest\\.[a-z]{2,3}(\\.[a-z]{2})?|instagram\\.com|threads\\.net|threads\\.com|snapchat\\.com)/\\S+",
+            "https?://([a-z0-9-]+\\.)*(tiktok\\.com|twitter\\.com|x\\.com|pin\\.it|pinterest\\.[a-z]{2,3}(\\.[a-z]{2})?|instagram\\.com|threads\\.net|threads\\.com)/\\S+",
             Pattern.CASE_INSENSITIVE);
 
     static String[] http(String url) throws Exception {
@@ -279,19 +279,25 @@ public class ShareActivity extends Activity {
     }
 
     static JSONObject resolve(String link) throws Exception {
-        if (isShare(link)) {
-            String real = threadsShare(link);
-            if (real.length() > 0) link = real;
-        }
         String host = new URL(link).getHost().toLowerCase(java.util.Locale.ROOT);
         if (host.endsWith("tiktok.com")) {
             return new JSONObject(http("https://www.tikwm.com/api/?hd=1&url=" + URLEncoder.encode(link, "UTF-8"))[0])
                     .getJSONObject("data");
         }
         if (host.equals("x.com") || host.endsWith(".x.com") || host.endsWith("twitter.com")) return x(link);
-        if (host.endsWith("snapchat.com")) return snap(link);
-        if (host.endsWith("instagram.com")) return meta(link, false);
-        if (host.endsWith("threads.net") || host.endsWith("threads.com")) return meta(link, true);
+        if (host.endsWith("instagram.com")) {
+            JSONObject ext = igExternal(link);
+            return ext != null ? ext : meta(link, false);
+        }
+        if (host.endsWith("threads.net") || host.endsWith("threads.com")) {
+            JSONObject ext = thExternal(link);
+            if (ext != null) return ext;
+            if (isShare(link)) {
+                String real = threadsShare(link);
+                if (real.length() > 0) link = real;
+            }
+            return meta(link, true);
+        }
         return pin(link);
     }
 
@@ -577,6 +583,92 @@ public class ShareActivity extends Activity {
         }
     }
 
+    private static String shortId(String code) {
+        String abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        java.math.BigInteger id = java.math.BigInteger.ZERO;
+        for (int i = 0; i < code.length() && i < 11; i++) {
+            int idx = abc.indexOf(code.charAt(i));
+            id = id.multiply(java.math.BigInteger.valueOf(64)).add(java.math.BigInteger.valueOf(Math.max(idx, 0)));
+        }
+        return id.toString();
+    }
+
+    /* Harici ucretsiz API (vxinstagram); calismazsa telefon yontemine duser */
+    private static JSONObject igExternal(String link) {
+        try {
+            String code = find(link, "/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)");
+            if (code.length() == 0 && link.contains("/share/")) {
+                link = http(link)[1];
+                code = find(link, "/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)");
+            }
+            if (code.length() == 0) return null;
+            String id = shortId(code);
+            try {
+                JSONObject j = new JSONObject(http("https://vxinstagram.com/api/getPostDetails?id="
+                        + URLEncoder.encode(code, "UTF-8"))[0]);
+                String title = j.optString("title");
+                JSONObject au = j.optJSONObject("author");
+                String user = au == null ? "" : au.optString("username");
+                String thumb = j.optString("thumbnail_url");
+                JSONObject vid = j.optJSONObject("video");
+                String v = vid == null ? "" : vid.optString("url");
+                if (v.startsWith("http")) return shape(id, title, user, user, v, thumb, new JSONArray());
+                if (!j.optBoolean("is_video") && thumb.startsWith("http")) {
+                    return shape(id, title, user, user, "", thumb, new JSONArray().put(thumb));
+                }
+            } catch (Exception ignored) {
+            }
+            String og = page("https://vxinstagram.com/p/" + code + "/", "Discordbot/2.0 (+https://discordapp.com)");
+            java.util.LinkedHashSet<String> vids = new java.util.LinkedHashSet<String>();
+            java.util.LinkedHashSet<String> imgs = new java.util.LinkedHashSet<String>();
+            all(og, "property=\"og:video(?::secure_url)?\"[^>]+content=\"(https://[^\"]+)\"", vids);
+            all(og, "property=\"og:image\"[^>]+content=\"(https://[^\"]+)\"", imgs);
+            String v = vids.isEmpty() ? "" : vids.iterator().next();
+            String img = imgs.isEmpty() ? "" : imgs.iterator().next();
+            if (v.startsWith("http")) return shape(id, "", "", "", v, img, new JSONArray());
+            if (!looksVideo(og) && img.startsWith("http") && !img.contains("vxinstagram")) {
+                return shape(id, "", "", "", "", img, new JSONArray().put(img));
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /* Harici ucretsiz API (fixthreads / vxthreads); calismazsa telefon yontemine duser */
+    private static JSONObject thExternal(String link) {
+        String code = find(link, "/(?:post|t)/([A-Za-z0-9_-]+)");
+        String id = code.length() > 0 ? shortId(code)
+                : Long.toString(1000000000L + (link.hashCode() & 0xffffffffL));
+        for (String host : new String[] { "fixthreads.seria.moe", "vxthreads.net" }) {
+            try {
+                String u = link.replaceFirst("^https?://(?:www\\.)?threads\\.(?:net|com)", "https://" + host);
+                String og = page(u, "Discordbot/2.0 (+https://discordapp.com)");
+                if (og.length() == 0) continue;
+                java.util.LinkedHashSet<String> vids = new java.util.LinkedHashSet<String>();
+                java.util.LinkedHashSet<String> imgs = new java.util.LinkedHashSet<String>();
+                all(og, "(?:property|name)=\"og:video(?::secure_url)?\"[^>]+content=\"(https://[^\"]+)\"", vids);
+                if (vids.isEmpty()) all(og, "content=\"(https://[^\"]+)\"[^>]+(?:property|name)=\"og:video(?::secure_url)?\"", vids);
+                all(og, "(?:property|name)=\"(?:og:image|twitter:image)\"[^>]+content=\"(https://[^\"]+)\"", imgs);
+                if (imgs.isEmpty()) all(og, "content=\"(https://[^\"]+)\"[^>]+(?:property|name)=\"(?:og:image|twitter:image)\"", imgs);
+                String v = vids.isEmpty() ? "" : vids.iterator().next();
+                java.util.LinkedHashSet<String> cleanImgs = new java.util.LinkedHashSet<String>();
+                for (String im : imgs) {
+                    if (!im.contains("rsrc.php") && !im.contains("static.cdninstagram")
+                            && !im.contains("150x150") && !im.contains(host)) cleanImgs.add(im);
+                }
+                String cover = cleanImgs.isEmpty() ? "" : cleanImgs.iterator().next();
+                if (v.startsWith("http")) return shape(id, "", "", "", v, cover, new JSONArray());
+                if (!cleanImgs.isEmpty() && !looksVideo(og)) {
+                    JSONArray pics = new JSONArray();
+                    for (String im : cleanImgs) pics.put(im);
+                    return shape(id, "", "", "", "", cover, pics);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
     private static JSONObject meta(String link, boolean threads) throws Exception {
         String code = find(link, "/(?:p|reel|reels|tv|post|t)/([A-Za-z0-9_-]+)");
         if (code.length() == 0) {   // instagram.com/share/... yonlendirmesi
@@ -664,10 +756,7 @@ public class ShareActivity extends Activity {
             throw new Exception("sayfa " + pageLen / 1000 + "k, g\u00f6mme " + embed.length() / 1000 + "k, " + why);
         }
         // kisa kodu sayiya cevir (dosya adi ve fotograf gruplama icin)
-        String abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-        java.math.BigInteger id = java.math.BigInteger.ZERO;
-        for (int i = 0; i < code.length() && i < 11; i++)
-            id = id.multiply(java.math.BigInteger.valueOf(64)).add(java.math.BigInteger.valueOf(abc.indexOf(code.charAt(i))));
+        String id = shortId(code);
         String video = videos.isEmpty() ? "" : videos.iterator().next();
         String cover = images.isEmpty() ? "" : images.iterator().next();
         JSONArray pics = new JSONArray();
@@ -682,184 +771,10 @@ public class ShareActivity extends Activity {
         cover = cover.contains("#video=") ? "" : cover;
         String user = find(link, "/@([A-Za-z0-9._]+)/");
         if (user.length() == 0) user = find(embed, "class=\"UsernameText\"[^>]*>([^<]+)<");
-        return shape(id.toString(), "", user, user, video, cover, pics);
-    }
-
-    /* Snapchat: herkese acik Spotlight ve hikayeler (sayfadaki __NEXT_DATA__ verisi) */
-    static final String MOBILE = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36";
-
-    /* Snapchat'in yeni sayfalari: VideoObject verisi. Yalnizca kimligi eslesen video alinir. */
-    static JSONObject snapObject(String html, String id) {
-        String start = "self.__next_f.push([1,\"";
-        for (int a = html.indexOf(start); a >= 0; a = html.indexOf(start, a + 1)) {
-            int from = a + start.length();
-            int end = html.indexOf("\"])</scr" + "ipt>", from);
-            if (end < 0) break;
-            String part = html.substring(from, end);
-            if (!part.startsWith("{") || !part.contains("VideoObject") || !part.contains(id)) continue;
-            try {
-                JSONObject o = new JSONObject(new JSONArray("[\"" + part + "\"]").getString(0));
-                if ((o.optString("url") + " " + o.optString("embedUrl")).contains(id)
-                        && o.optString("contentUrl").startsWith("https://")) return o;
-            } catch (Exception ignored) {
-            }
-        }
-        return null;
-    }
-
-    /* Snapchat'in yeni Next.js App Router (self.__next_f.push) hikaye listesi */
-    static JSONArray snapNextFItems(String html) {
-        String start = "self.__next_f.push([1,\"";
-        for (int a = html.indexOf(start); a >= 0; a = html.indexOf(start, a + 1)) {
-            int from = a + start.length();
-            int end = html.indexOf("\"])</scr" + "ipt>", from);
-            if (end < 0) break;
-            String part = html.substring(from, end);
-            if (!part.contains("sequence") || !part.contains("cf-st.sc-cdn.net")) continue;
-            try {
-                String decoded = new JSONArray("[\"" + part + "\"]").getString(0);
-                int seq = decoded.indexOf("\"sequence\":{\"items\":[");
-                if (seq < 0) continue;
-                int arrStart = decoded.indexOf('[', seq);
-                int depth = 0;
-                boolean inStr = false, esc = false;
-                for (int i = arrStart; i < decoded.length(); i++) {
-                    char ch = decoded.charAt(i);
-                    if (esc) { esc = false; continue; }
-                    if (ch == '\\' && inStr) { esc = true; continue; }
-                    if (ch == '"') { inStr = !inStr; continue; }
-                    if (inStr) continue;
-                    if (ch == '[') depth++;
-                    else if (ch == ']' && --depth == 0) {
-                        return new JSONArray(decoded.substring(arrStart, i + 1));
-                    }
-                }
-            } catch (Exception ignored) {
-            }
-        }
-        return new JSONArray();
-    }
-
-    private static JSONObject snap(String link) throws Exception {
-        String url = link;
-        if (!url.contains("/spotlight/")) {
-            try {
-                url = http(link)[1];   // t.snapchat.com / snapchat.com/t/... kisa baglantilari
-            } catch (Exception ignored) {
-            }
-        }
-        String path = url.split("[?#]")[0].replaceAll("/(embed)?$", "");
-        String key = path.substring(path.lastIndexOf('/') + 1);
-        if (key.length() > 30) {   // tek bir paylasimin baglantisi
-            boolean isProfile = url.contains("/@") || url.contains("/add/");
-            String[] pages = isProfile
-                    ? new String[] { url }
-                    : new String[] { url, "https://www.snapchat.com/spotlight/" + key,
-                            "https://www.snapchat.com/spotlight/" + key + "/embed" };
-            for (String page : pages) {
-                String html = raw(page, MOBILE);
-                JSONObject o = snapObject(html, key);
-                String video = o == null ? "" : o.optString("contentUrl");
-                if (video.length() == 0 && find(html, "property=\"og:url\"[^>]*content=\"([^\"]+)\"").contains(key))
-                    video = find(html, "property=\"og:video(?::secure_url)?\"[^>]*content=\"(https://[^\"]+)\"")
-                            .replace("&amp;", "&");
-                String user = find(url, "/(?:add/|@)([A-Za-z0-9._-]+)");
-                if (video.length() > 0) {
-                    return shape(Long.toString(1000000000L + (key.hashCode() & 0xffffffffL)), "", user, user, video,
-                            o == null ? "" : o.optString("thumbnailUrl"), new JSONArray());
-                }
-                JSONArray story = snapNextFItems(html);
-                if (story.length() > 0) {
-                    for (int i = 0; i < story.length(); i++) {
-                        JSONObject it = story.optJSONObject(i);
-                        if (it != null && key.equals(it.optString("id"))) {
-                            String src = it.optString("src");
-                            if (src.startsWith("https://")) {
-                                boolean isVid = "video".equals(it.optString("kind"));
-                                JSONArray pics = new JSONArray();
-                                if (!isVid) pics.put(src);
-                                return shape(Long.toString(1000000000L + (key.hashCode() & 0xffffffffL)), "", user, user,
-                                        isVid ? src : "", it.optString("posterSrc"), pics);
-                            }
-                        }
-                    }
-                    // Hedef snap suresi dolmus olabilir; aktif hikaye ogeleri varsa onlari dondur
-                    JSONArray pics = new JSONArray();
-                    for (int i = 0; i < story.length(); i++) {
-                        JSONObject it = story.optJSONObject(i);
-                        if (it == null) continue;
-                        String src = it.optString("src");
-                        if (!src.startsWith("https://")) continue;
-                        if ("video".equals(it.optString("kind"))) pics.put(mark(src, it.optString("posterSrc")));
-                        else pics.put(src);
-                    }
-                    if (pics.length() > 0) {
-                        String vid = pics.length() == 1 && String.valueOf(pics.opt(0)).contains("#video=")
-                                ? bare(String.valueOf(pics.opt(0))) : "";
-                        if (vid.length() > 0) pics = new JSONArray();
-                        return shape(Long.toString(1000000000L + (path.hashCode() & 0xffffffffL)), "", user, user,
-                                vid, "", pics);
-                    }
-                }
-            }
-            if (!url.contains("/add/")) throw new Exception("bu paylasim sayfada yok");
-        }
-        return snapPage(url);
-    }
-
-    private static JSONObject snapPage(String url) throws Exception {
-        String html = raw(url, MOBILE);
-        boolean spot = url.contains("/spotlight/") || html.contains("snapchat.com/spotlight/");
-        String video = "", cover = "", user = "";
-        JSONArray pics = new JSONArray();
-        Matcher m = Pattern.compile("<script[^>]*id=\"__NEXT_DATA__\"[^>]*>").matcher(html);
-        if (m.find()) {
-            int end = html.indexOf("</scr" + "ipt>", m.end());
-            try {
-                JSONObject data = new JSONObject(html.substring(m.end(), end));
-                JSONObject meta = obj(data, "videoMetadata");
-                if (meta != null) {
-                    video = meta.optString("contentUrl");
-                    cover = meta.optString("thumbnailUrl");
-                }
-                JSONObject story = obj(data, "snapList");
-                JSONArray list = story == null ? null : story.optJSONArray("snapList");
-                for (int i = 0; video.length() == 0 && list != null && i < list.length(); i++) {
-                    JSONObject one = list.optJSONObject(i);
-                    JSONObject urls = one == null ? null : one.optJSONObject("snapUrls");
-                    String u = urls == null ? "" : urls.optString("mediaUrl");
-                    if (!u.startsWith("https://")) continue;
-                    // turu belli olmayan oge video sayilir: videonun yerine resim inmesin
-                    if (!spot && one.has("snapMediaType") && one.optInt("snapMediaType") == 0) pics.put(u);
-                    else {
-                        JSONObject pre = urls.optJSONObject("mediaPreviewUrl");
-                        pics.put(mark(u, pre == null ? "" : pre.optString("value")));
-                    }
-                }
-            } catch (Exception ignored) {
-            }
-        }
-        if (video.length() == 0 && pics.length() == 0) {
-            JSONArray story = snapNextFItems(html);
-            for (int i = 0; i < story.length(); i++) {
-                JSONObject it = story.optJSONObject(i);
-                if (it == null) continue;
-                String src = it.optString("src");
-                if (!src.startsWith("https://")) continue;
-                if ("video".equals(it.optString("kind"))) pics.put(mark(src, it.optString("posterSrc")));
-                else pics.put(src);
-            }
-        }
-        if (video.length() == 0 && pics.length() == 0) {
-            video = find(html, "property=\"og:video(?::secure_url)?\"[^>]*content=\"(https://[^\"]+)\"").replace("&amp;", "&");
-        }
-        if (video.length() > 0 && !video.startsWith("https://")) video = "";
-        if (pics.length() == 1 && String.valueOf(pics.opt(0)).contains("#video=")) video = bare(String.valueOf(pics.opt(0)));
-        if (video.length() > 0) pics = new JSONArray();
-        user = find(url, "/(?:add/|@)([A-Za-z0-9._-]+)");
-        String id = Long.toString(1000000000L + (url.split("[?#]")[0].hashCode() & 0xffffffffL));
         return shape(id, "", user, user, video, cover, pics);
     }
+
+    static final String MOBILE = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36";
 
     /* JSON agacinda verilen anahtari tasiyan ilk nesne */
     private static JSONObject obj(Object node, String key) {
@@ -974,12 +889,6 @@ public class ShareActivity extends Activity {
                 if (real.length() == 0) throw first;
                 return resolveOrWeb(real);
             }
-            if (host.endsWith("snapchat.com")) {
-                // profil sayfasinda ilk video baska bir paylasim olabilir; yalnizca Spotlight adresinde dene
-                String v = link.contains("/spotlight/") ? web(link) : "";
-                if (v.length() == 0) throw first;
-                return shape(Long.toString(1000000000L + (link.hashCode() & 0xffffffffL)), "", "", "", v, "", new JSONArray());
-            }
             if (!threads && !host.endsWith("instagram.com")) throw first;
             String code = find(link, "/(?:p|reel|reels|tv|post|t)/([A-Za-z0-9_-]+)");
             if (code.length() == 0) code = find(http(link)[1], "/(?:p|reel|reels|tv|post|t)/([A-Za-z0-9_-]+)");
@@ -1012,6 +921,7 @@ public class ShareActivity extends Activity {
             sp.edit().remove("ids_" + nid).commit();
             java.util.Set<Integer> sel = SEL.remove(nid);
             int count = pics != null && pics.length() > 0 ? pics.length() : 1;
+            boolean singlePhoto = false;
             for (int i = 0; i < count; i++) {
                 if (sel != null && !sel.contains(i)) continue;
                 String name, src, pic = null;
@@ -1023,6 +933,7 @@ public class ShareActivity extends Activity {
                     } else {
                         name = id + "_" + (i + 1) + ".jpg";
                         pic = src;
+                        singlePhoto = true;
                     }
                 } else {
                     name = id + ".mp4";
@@ -1072,7 +983,7 @@ public class ShareActivity extends Activity {
                         if (stop.get()) return;
                         sp.edit().remove("ids_" + nid).commit();
                         manager(c).cancel(nid);
-                        String ok = ids.size() > 1 ? ids.size() + " \u00f6\u011fe indirildi" : "Video indirildi";
+                        String ok = ids.size() > 1 ? ids.size() + " \u00f6\u011fe indirildi" : (singlePhoto ? "Foto\u011fraf indirildi" : "Video indirildi");
                         notice(c, nid, ok, true);
                         toast(c, ok);
                     }
@@ -1081,7 +992,7 @@ public class ShareActivity extends Activity {
                 int pct = known ? (int) (sum * 100 / ids.size()) : -1;
                 if (pct != last) {
                     last = pct;
-                    progress(c, nid, ids.size() > 1 ? "\u00d6\u011feler " + done + "/" + ids.size() : "Video indiriliyor\u2026", pct, stop);
+                    progress(c, nid, ids.size() > 1 ? "\u00d6\u011feler " + done + "/" + ids.size() : (singlePhoto ? "Foto\u011fraf indiriliyor\u2026" : "Video indiriliyor\u2026"), pct, stop);
                 }
                 Thread.sleep(500);
             }
@@ -1089,7 +1000,7 @@ public class ShareActivity extends Activity {
             synchronized (stop) {
                 if (stop.get()) return;
                 manager(c).cancel(nid);
-                String why = link.contains("threads.") || link.contains("instagram.") || link.contains("snapchat.")
+                String why = link.contains("threads.") || link.contains("instagram.")
                         ? "Video indirilemedi (" + e.getMessage() + ")" : "Video indirilemedi";
                 if (!why.equals("Video indirilemedi") && report(c, link, String.valueOf(e)))
                     why += " - rapor: Download/Webaa";
