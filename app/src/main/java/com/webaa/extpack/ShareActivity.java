@@ -44,7 +44,7 @@ public class ShareActivity extends Activity {
             toast(c, "Video indiriliyor\u2026");
             start(c, link, nid, false);
         } else {
-            String warn = "Video indirilemiyor: yaln\u0131zca TikTok, X ve Pinterest ba\u011flant\u0131lar\u0131";
+            String warn = "Video indirilemiyor: ba\u011flant\u0131 desteklenmiyor";
             notice(c, 7001, warn, false);
             toast(c, warn);   // bildirim izni yoksa da kullanici sonucu gorur
         }
@@ -202,7 +202,7 @@ public class ShareActivity extends Activity {
 
     /* Desteklenen baglanti: TikTok, X (Twitter), Pinterest */
     static final Pattern LINK = Pattern.compile(
-            "https?://([a-z0-9-]+\\.)*(tiktok\\.com|twitter\\.com|x\\.com|pin\\.it|pinterest\\.[a-z]{2,3}(\\.[a-z]{2})?)/\\S+",
+            "https?://([a-z0-9-]+\\.)*(tiktok\\.com|twitter\\.com|x\\.com|pin\\.it|pinterest\\.[a-z]{2,3}(\\.[a-z]{2})?|instagram\\.com|threads\\.net|threads\\.com)/\\S+",
             Pattern.CASE_INSENSITIVE);
 
     static String[] http(String url) throws Exception {
@@ -231,6 +231,8 @@ public class ShareActivity extends Activity {
                     .getJSONObject("data");
         }
         if (host.equals("x.com") || host.endsWith(".x.com") || host.endsWith("twitter.com")) return x(link);
+        if (host.endsWith("instagram.com")) return meta(link, false);
+        if (host.endsWith("threads.net") || host.endsWith("threads.com")) return meta(link, true);
         return pin(link);
     }
 
@@ -306,6 +308,78 @@ public class ShareActivity extends Activity {
         JSONArray pics = new JSONArray();
         if (video.length() == 0 && image.length() > 0) pics.put(image);
         return shape(id, text, nick, user, video, image, pics);
+    }
+
+    /* Instagram ve Threads: gomme sayfasi, olmazsa paylasim onizleme etiketleri */
+    private static String page(String url, String agent) {
+        try {
+            HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+            h.setConnectTimeout(8000);
+            h.setReadTimeout(10000);
+            h.setRequestProperty("User-Agent", agent);
+            InputStream in = h.getInputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            for (int n; (n = in.read(buf)) > 0 && out.size() < 4000000; ) out.write(buf, 0, n);
+            in.close();
+            return out.toString("UTF-8").replaceAll("\\\\+/", "/").replaceAll("\\\\+u0026", "&")
+                    .replaceAll("\\\\+\"", "\"").replace("&amp;", "&");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static void all(String text, String regex, java.util.Set<String> out) {
+        Matcher m = Pattern.compile(regex).matcher(text);
+        while (m.find()) out.add(m.group(1));
+    }
+
+    private static JSONObject meta(String link, boolean threads) throws Exception {
+        String code = find(link, "/(?:p|reel|reels|tv|post|t)/([A-Za-z0-9_-]+)");
+        if (code.length() == 0) {   // instagram.com/share/... yonlendirmesi
+            link = http(link)[1];
+            code = find(link, "/(?:p|reel|reels|tv|post|t)/([A-Za-z0-9_-]+)");
+        }
+        if (code.length() == 0) throw new Exception("baglanti");
+        String browser = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36";
+        String bot = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
+        String embed = threads
+                ? page("https://www.threads.net/t/" + code + "/embed", browser)
+                : page("https://www.instagram.com/p/" + code + "/embed/captioned/", browser);
+        java.util.LinkedHashSet<String> videos = new java.util.LinkedHashSet<String>();
+        java.util.LinkedHashSet<String> images = new java.util.LinkedHashSet<String>();
+        all(embed, "\"video_url\":\"(https://[^\"]+)\"", videos);
+        all(embed, "<(?:video|source)[^>]+src=\"(https://[^\"]+)\"", videos);
+        if (threads) {
+            all(embed, "<img[^>]+src=\"(https://[^\"]+/t51\\.[0-9]+-15/[^\"]+)\"", images);
+        } else {
+            all(embed, "\"display_url\":\"(https://[^\"]+)\"", images);
+            if (images.isEmpty()) all(embed, "class=\"EmbeddedMediaImage\"[^>]*src=\"(https://[^\"]+)\"", images);
+            // coklu gonderide kapak resmi ilk ogeyle ayni: yalnizca ogeleri al
+            int side = embed.indexOf("edge_sidecar_to_children");
+            if (side >= 0) {
+                java.util.LinkedHashSet<String> items = new java.util.LinkedHashSet<String>();
+                all(embed.substring(side), "\"display_url\":\"(https://[^\"]+)\"", items);
+                if (!items.isEmpty()) images = items;
+            }
+        }
+        if (videos.isEmpty() && images.isEmpty()) {
+            String og = page(threads ? link : "https://www.instagram.com/p/" + code + "/", bot);
+            all(og, "property=\"og:video(?::secure_url)?\" content=\"(https://[^\"]+)\"", videos);
+            if (videos.isEmpty()) all(og, "property=\"og:image\" content=\"(https://[^\"]+/t51\\.[0-9]+-15/[^\"]+)\"", images);
+        }
+        // kisa kodu sayiya cevir (dosya adi ve fotograf gruplama icin)
+        String abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        java.math.BigInteger id = java.math.BigInteger.ZERO;
+        for (int i = 0; i < code.length() && i < 11; i++)
+            id = id.multiply(java.math.BigInteger.valueOf(64)).add(java.math.BigInteger.valueOf(abc.indexOf(code.charAt(i))));
+        String video = videos.isEmpty() ? "" : videos.iterator().next();
+        String cover = images.isEmpty() ? "" : images.iterator().next();
+        JSONArray pics = new JSONArray();
+        if (video.length() == 0) for (String u : images) pics.put(u);
+        String user = find(link, "/@([A-Za-z0-9._]+)/");
+        if (user.length() == 0) user = find(embed, "class=\"UsernameText\"[^>]*>([^<]+)<");
+        return shape(id.toString(), "", user, user, video, cover, pics);
     }
 
     private static JSONObject shape(String id, String text, String nick, String user, String video, String cover,
