@@ -230,17 +230,31 @@ public class ShareActivity extends Activity {
         return link.matches("(?i)https://(www\\.)?threads\\.(com|net)/share/.*");
     }
 
+    private static String cookie(String url) {
+        try {
+            String c = android.webkit.CookieManager.getInstance().getCookie(url);
+            return c == null ? "" : c;
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
     /* threads.com/share/... baglantisinin asil gonderi adresi; bulunamazsa "" */
     static String threadsShare(String link) {
         String post = "threads\\.(?:com|net)/@[A-Za-z0-9._]+/post/[A-Za-z0-9_-]+";
         String[] agents = { MOBILE, "facebookexternalhit/1.1",
                 "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "curl/8.0" };
+        int loginWalls = 0;
         for (String agent : agents) {
             try {
                 HttpURLConnection h = (HttpURLConnection) new URL(link).openConnection();
                 h.setConnectTimeout(8000);
                 h.setReadTimeout(10000);
                 h.setRequestProperty("User-Agent", agent);
+                if (MOBILE.equals(agent)) {
+                    String ck = cookie(link);
+                    if (ck.length() > 0) h.setRequestProperty("Cookie", ck);
+                }
                 InputStream in = h.getInputStream();
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 byte[] buf = new byte[8192];
@@ -253,7 +267,10 @@ public class ShareActivity extends Activity {
                 String found = find(end, "(" + post + ")");
                 if (found.length() == 0)
                     found = find(body, "(?:og:url|canonical|al:android:url|al:ios:url)\"[^>]{0,80}?(" + post + ")");
+                if (found.length() == 0 && !end.contains("/login"))
+                    found = find(body, "(" + post + ")");
                 if (found.length() > 0) return "https://www." + found;
+                if (end.contains("/login") && ++loginWalls >= 2) break;
             } catch (Exception e) {
                 diag(link, agent, "HATA " + e);
             }
@@ -421,6 +438,10 @@ public class ShareActivity extends Activity {
             h.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.8");
             h.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
             h.setRequestProperty("Sec-Fetch-Mode", "navigate");
+            if (MOBILE.equals(agent)) {
+                String ck = cookie(url);
+                if (ck.length() > 0) h.setRequestProperty("Cookie", ck);
+            }
             InputStream in = h.getInputStream();
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
@@ -570,8 +591,15 @@ public class ShareActivity extends Activity {
         String post = threads ? threadsPost(link) : "https://www.instagram.com/p/" + code + "/";
         String google = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
         boolean isVideo = !threads && link.matches("(?i).*/(reel|reels|tv)/.*");
-        for (String agent : new String[] { google, bot, browser }) {
-            JSONObject found = embedded(raw(post, agent), code);
+        boolean hasSession = cookie(post).contains("sessionid");
+        String[] agents = hasSession ? new String[] { browser, google } : new String[] { google, bot, browser };
+        int pageLen = 0;
+        boolean loginWall = false;
+        for (String agent : agents) {
+            String html = raw(post, agent);
+            if (pageLen == 0) pageLen = html.length();
+            if (html.contains("Threads • Log in") || html.contains("accounts/login")) loginWall = true;
+            JSONObject found = embedded(html, code);
             if (found == null) continue;
             java.util.LinkedHashSet<String> v = new java.util.LinkedHashSet<String>();
             java.util.LinkedHashSet<String> p = new java.util.LinkedHashSet<String>();
@@ -592,6 +620,14 @@ public class ShareActivity extends Activity {
             all(embed, "<(?:video|source)[^>]+src=\"(https://[^\"]+)\"", videos);
             if (threads) {
                 all(embed, "<img[^>]+src=\"(https://[^\"]+/t51\\.[0-9]+-15/[^\"]+)\"", images);
+                if (images.isEmpty()) {
+                    java.util.LinkedHashSet<String> cand = new java.util.LinkedHashSet<String>();
+                    all(embed, "<img[^>]+src=\"(https://[^\"]*(?:cdninstagram|fbcdn)[^\"]+)\"", cand);
+                    for (String u : cand) {
+                        if (!u.contains("150x150") && !u.contains("100x100") && !u.contains("t51.2885-19")
+                                && !u.contains("rsrc.php")) images.add(u);
+                    }
+                }
             } else {
                 all(embed, "\"display_url\":\"(https://[^\"]+)\"", images);
                 if (images.isEmpty()) all(embed, "class=\"EmbeddedMediaImage\"[^>]*src=\"(https://[^\"]+)\"", images);
@@ -607,15 +643,25 @@ public class ShareActivity extends Activity {
                 String og = page(threads ? post : "https://www.instagram.com/p/" + code + "/", bot);
                 all(og, "property=\"og:video(?::secure_url)?\" content=\"(https://[^\"]+)\"", videos);
                 if (looksVideo(og)) isVideo = true;
-                if (videos.isEmpty()) all(og, "property=\"og:image\" content=\"(https://[^\"]+/t51\\.[0-9]+-15/[^\"]+)\"", images);
+                if (videos.isEmpty()) {
+                    all(og, "property=\"og:image\" content=\"(https://[^\"]+/t51\\.[0-9]+-15/[^\"]+)\"", images);
+                    if (threads && images.isEmpty()) {
+                        java.util.LinkedHashSet<String> cand = new java.util.LinkedHashSet<String>();
+                        all(og, "property=\"og:image\" content=\"(https://[^\"]+)\"", cand);
+                        for (String u : cand) {
+                            if (!u.contains("rsrc.php") && !u.contains("static.cdninstagram") && !u.contains("150x150"))
+                                images.add(u);
+                        }
+                    }
+                }
             }
             if (looksVideo(embed)) isVideo = true;
         }
         // video gonderisinde kapak resmini asla indirme
         if (videos.isEmpty() && (isVideo || images.isEmpty())) {
-            int size = raw(post, google).length();
-            throw new Exception("sayfa " + size / 1000 + "k, g\u00f6mme " + embed.length() / 1000 + "k, "
-                    + (isVideo ? "video adresi yok" : "medya yok"));
+            String why = isVideo ? "video adresi yok" : "medya yok";
+            if (!hasSession && (loginWall || isVideo)) why += " (giri\u015f gerekli)";
+            throw new Exception("sayfa " + pageLen / 1000 + "k, g\u00f6mme " + embed.length() / 1000 + "k, " + why);
         }
         // kisa kodu sayiya cevir (dosya adi ve fotograf gruplama icin)
         String abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -661,19 +707,55 @@ public class ShareActivity extends Activity {
         return null;
     }
 
+    /* Snapchat'in yeni Next.js App Router (self.__next_f.push) hikaye listesi */
+    static JSONArray snapNextFItems(String html) {
+        String start = "self.__next_f.push([1,\"";
+        for (int a = html.indexOf(start); a >= 0; a = html.indexOf(start, a + 1)) {
+            int from = a + start.length();
+            int end = html.indexOf("\"])</scr" + "ipt>", from);
+            if (end < 0) break;
+            String part = html.substring(from, end);
+            if (!part.contains("sequence") || !part.contains("cf-st.sc-cdn.net")) continue;
+            try {
+                String decoded = new JSONArray("[\"" + part + "\"]").getString(0);
+                int seq = decoded.indexOf("\"sequence\":{\"items\":[");
+                if (seq < 0) continue;
+                int arrStart = decoded.indexOf('[', seq);
+                int depth = 0;
+                boolean inStr = false, esc = false;
+                for (int i = arrStart; i < decoded.length(); i++) {
+                    char ch = decoded.charAt(i);
+                    if (esc) { esc = false; continue; }
+                    if (ch == '\\' && inStr) { esc = true; continue; }
+                    if (ch == '"') { inStr = !inStr; continue; }
+                    if (inStr) continue;
+                    if (ch == '[') depth++;
+                    else if (ch == ']' && --depth == 0) {
+                        return new JSONArray(decoded.substring(arrStart, i + 1));
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return new JSONArray();
+    }
+
     private static JSONObject snap(String link) throws Exception {
         String url = link;
         if (!url.contains("/spotlight/")) {
             try {
-                url = http(link)[1];   // t.snapchat.com kisa baglantilari
+                url = http(link)[1];   // t.snapchat.com / snapchat.com/t/... kisa baglantilari
             } catch (Exception ignored) {
             }
         }
         String path = url.split("[?#]")[0].replaceAll("/(embed)?$", "");
         String key = path.substring(path.lastIndexOf('/') + 1);
         if (key.length() > 30) {   // tek bir paylasimin baglantisi
-            String[] pages = { url, "https://www.snapchat.com/spotlight/" + key,
-                    "https://www.snapchat.com/spotlight/" + key + "/embed" };
+            boolean isProfile = url.contains("/@") || url.contains("/add/");
+            String[] pages = isProfile
+                    ? new String[] { url }
+                    : new String[] { url, "https://www.snapchat.com/spotlight/" + key,
+                            "https://www.snapchat.com/spotlight/" + key + "/embed" };
             for (String page : pages) {
                 String html = raw(page, MOBILE);
                 JSONObject o = snapObject(html, key);
@@ -681,10 +763,44 @@ public class ShareActivity extends Activity {
                 if (video.length() == 0 && find(html, "property=\"og:url\"[^>]*content=\"([^\"]+)\"").contains(key))
                     video = find(html, "property=\"og:video(?::secure_url)?\"[^>]*content=\"(https://[^\"]+)\"")
                             .replace("&amp;", "&");
-                if (video.length() == 0) continue;
-                String user = find(url, "/@([A-Za-z0-9._-]+)");
-                return shape(Long.toString(1000000000L + (key.hashCode() & 0xffffffffL)), "", user, user, video,
-                        o == null ? "" : o.optString("thumbnailUrl"), new JSONArray());
+                String user = find(url, "/(?:add/|@)([A-Za-z0-9._-]+)");
+                if (video.length() > 0) {
+                    return shape(Long.toString(1000000000L + (key.hashCode() & 0xffffffffL)), "", user, user, video,
+                            o == null ? "" : o.optString("thumbnailUrl"), new JSONArray());
+                }
+                JSONArray story = snapNextFItems(html);
+                if (story.length() > 0) {
+                    for (int i = 0; i < story.length(); i++) {
+                        JSONObject it = story.optJSONObject(i);
+                        if (it != null && key.equals(it.optString("id"))) {
+                            String src = it.optString("src");
+                            if (src.startsWith("https://")) {
+                                boolean isVid = "video".equals(it.optString("kind"));
+                                JSONArray pics = new JSONArray();
+                                if (!isVid) pics.put(src);
+                                return shape(Long.toString(1000000000L + (key.hashCode() & 0xffffffffL)), "", user, user,
+                                        isVid ? src : "", it.optString("posterSrc"), pics);
+                            }
+                        }
+                    }
+                    // Hedef snap suresi dolmus olabilir; aktif hikaye ogeleri varsa onlari dondur
+                    JSONArray pics = new JSONArray();
+                    for (int i = 0; i < story.length(); i++) {
+                        JSONObject it = story.optJSONObject(i);
+                        if (it == null) continue;
+                        String src = it.optString("src");
+                        if (!src.startsWith("https://")) continue;
+                        if ("video".equals(it.optString("kind"))) pics.put(mark(src, it.optString("posterSrc")));
+                        else pics.put(src);
+                    }
+                    if (pics.length() > 0) {
+                        String vid = pics.length() == 1 && String.valueOf(pics.opt(0)).contains("#video=")
+                                ? bare(String.valueOf(pics.opt(0))) : "";
+                        if (vid.length() > 0) pics = new JSONArray();
+                        return shape(Long.toString(1000000000L + (path.hashCode() & 0xffffffffL)), "", user, user,
+                                vid, "", pics);
+                    }
+                }
             }
             if (!url.contains("/add/")) throw new Exception("bu paylasim sayfada yok");
         }
@@ -721,6 +837,17 @@ public class ShareActivity extends Activity {
                     }
                 }
             } catch (Exception ignored) {
+            }
+        }
+        if (video.length() == 0 && pics.length() == 0) {
+            JSONArray story = snapNextFItems(html);
+            for (int i = 0; i < story.length(); i++) {
+                JSONObject it = story.optJSONObject(i);
+                if (it == null) continue;
+                String src = it.optString("src");
+                if (!src.startsWith("https://")) continue;
+                if ("video".equals(it.optString("kind"))) pics.put(mark(src, it.optString("posterSrc")));
+                else pics.put(src);
             }
         }
         if (video.length() == 0 && pics.length() == 0) {
