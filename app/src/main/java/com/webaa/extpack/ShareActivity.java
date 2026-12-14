@@ -66,6 +66,7 @@ public class ShareActivity extends Activity {
         if (prev != null && !prev.get()) return;   // ayni baglanti zaten iniyor
         final AtomicBoolean stop = new AtomicBoolean(false);
         JOBS.put(nid, stop);
+        APP = c.getApplicationContext();
         progress(c, nid, "Video indiriliyor\u2026", -1, stop);
         new Thread(new Runnable() {
             public void run() {
@@ -334,6 +335,102 @@ public class ShareActivity extends Activity {
         while (m.find()) out.add(m.group(1));
     }
 
+    /* Gonderi sayfasini ham (kacislari bozmadan) alir; gomulu JSON buradan okunur */
+    private static String raw(String url, String agent) {
+        try {
+            HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+            h.setConnectTimeout(8000);
+            h.setReadTimeout(10000);
+            h.setRequestProperty("User-Agent", agent);
+            h.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.8");
+            h.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
+            h.setRequestProperty("Sec-Fetch-Mode", "navigate");
+            InputStream in = h.getInputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            for (int n; (n = in.read(buf)) > 0 && out.size() < 6000000; ) out.write(buf, 0, n);
+            in.close();
+            return out.toString("UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /* JSON agacinda kisa kodu eslesen gonderiyi bulur (sayfada yanit/oneri gonderileri de olur) */
+    private static JSONObject post(Object node, String code) {
+        if (node instanceof JSONObject) {
+            JSONObject o = (JSONObject) node;
+            if (code.equals(o.optString("code")) && (o.has("video_versions") || o.has("image_versions2")
+                    || o.has("carousel_media"))) return o;
+            for (java.util.Iterator<String> k = o.keys(); k.hasNext(); ) {
+                JSONObject r = post(o.opt(k.next()), code);
+                if (r != null) return r;
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray a = (JSONArray) node;
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject r = post(a.opt(i), code);
+                if (r != null) return r;
+            }
+        }
+        return null;
+    }
+
+    private static JSONObject embedded(String html, String code) {
+        Matcher m = Pattern.compile("<script[^>]*type=\"application/json\"[^>]*>").matcher(html);
+        while (m.find()) {
+            int end = html.indexOf("</scr" + "ipt>", m.end());
+            if (end < 0) break;
+            String body = html.substring(m.end(), end);
+            if (!body.contains(code)) continue;
+            try {
+                JSONObject r = post(new JSONObject(body), code);
+                if (r != null) return r;
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
+    /* Gonderideki video ve fotograf adreslerini toplar; true: gonderide video var */
+    private static boolean media(JSONObject m, java.util.Set<String> videos, java.util.Set<String> images) {
+        boolean isVideo = false;
+        JSONArray car = m.optJSONArray("carousel_media");
+        int n = car == null || car.length() == 0 ? 1 : car.length();
+        for (int i = 0; i < n; i++) {
+            JSONObject o = car == null || car.length() == 0 ? m : car.optJSONObject(i);
+            if (o == null) continue;
+            JSONArray v = o.optJSONArray("video_versions");
+            if (v != null && v.length() > 0 && v.optJSONObject(0) != null) {
+                isVideo = true;
+                String u = v.optJSONObject(0).optString("url");
+                if (u.startsWith("https://")) videos.add(u);
+                continue;
+            }
+            if (o.optInt("media_type") == 2) {
+                isVideo = true;
+                continue;
+            }
+            JSONObject iv = o.optJSONObject("image_versions2");
+            JSONArray c = iv == null ? null : iv.optJSONArray("candidates");
+            if (c != null && c.length() > 0 && c.optJSONObject(0) != null) {
+                String u = c.optJSONObject(0).optString("url");
+                if (u.startsWith("https://")) images.add(u);
+            }
+        }
+        // Threads: gonderiye baglanmis Reels
+        JSONObject info = m.optJSONObject("text_post_app_info");
+        JSONObject linked = info == null ? null : info.optJSONObject("linked_inline_media");
+        if (linked != null && videos.isEmpty() && images.isEmpty()) return media(linked, videos, images) || isVideo;
+        return isVideo;
+    }
+
+    /* Sayfada bu gonderinin video olduguna dair iz var mi (kapak resmini indirmemek icin) */
+    private static boolean looksVideo(String s) {
+        return s.contains("\"is_video\":true") || s.contains("GraphVideo") || s.contains("og:video")
+                || s.contains("content=\"video") || s.contains("/t51.71878-15/");
+    }
+
     private static JSONObject meta(String link, boolean threads) throws Exception {
         String code = find(link, "/(?:p|reel|reels|tv|post|t)/([A-Za-z0-9_-]+)");
         if (code.length() == 0) {   // instagram.com/share/... yonlendirmesi
@@ -343,31 +440,54 @@ public class ShareActivity extends Activity {
         if (code.length() == 0) throw new Exception("baglanti");
         String browser = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36";
         String bot = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
-        String embed = threads
-                ? page("https://www.threads.net/t/" + code + "/embed", browser)
-                : page("https://www.instagram.com/p/" + code + "/embed/captioned/", browser);
         java.util.LinkedHashSet<String> videos = new java.util.LinkedHashSet<String>();
         java.util.LinkedHashSet<String> images = new java.util.LinkedHashSet<String>();
-        all(embed, "\"video_url\":\"(https://[^\"]+)\"", videos);
-        all(embed, "<(?:video|source)[^>]+src=\"(https://[^\"]+)\"", videos);
-        if (threads) {
-            all(embed, "<img[^>]+src=\"(https://[^\"]+/t51\\.[0-9]+-15/[^\"]+)\"", images);
-        } else {
-            all(embed, "\"display_url\":\"(https://[^\"]+)\"", images);
-            if (images.isEmpty()) all(embed, "class=\"EmbeddedMediaImage\"[^>]*src=\"(https://[^\"]+)\"", images);
-            // coklu gonderide kapak resmi ilk ogeyle ayni: yalnizca ogeleri al
-            int side = embed.indexOf("edge_sidecar_to_children");
-            if (side >= 0) {
-                java.util.LinkedHashSet<String> items = new java.util.LinkedHashSet<String>();
-                all(embed.substring(side), "\"display_url\":\"(https://[^\"]+)\"", items);
-                if (!items.isEmpty()) images = items;
+        String post = threads ? link.split("[?#]")[0] : "https://www.instagram.com/p/" + code + "/";
+        String google = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+        boolean isVideo = !threads && link.matches("(?i).*/(reel|reels|tv)/.*");
+        for (String agent : new String[] { google, bot, browser }) {
+            JSONObject found = embedded(raw(post, agent), code);
+            if (found == null) continue;
+            java.util.LinkedHashSet<String> v = new java.util.LinkedHashSet<String>();
+            java.util.LinkedHashSet<String> p = new java.util.LinkedHashSet<String>();
+            if (media(found, v, p)) isVideo = true;
+            if (!v.isEmpty() || (!isVideo && !p.isEmpty())) {
+                videos = v;
+                images = p;
+                break;
             }
         }
+        // 2) olmazsa gomme sayfasi ve onizleme etiketleri
+        String embed = "";
         if (videos.isEmpty() && images.isEmpty()) {
-            String og = page(threads ? link : "https://www.instagram.com/p/" + code + "/", bot);
-            all(og, "property=\"og:video(?::secure_url)?\" content=\"(https://[^\"]+)\"", videos);
-            if (videos.isEmpty()) all(og, "property=\"og:image\" content=\"(https://[^\"]+/t51\\.[0-9]+-15/[^\"]+)\"", images);
+            embed = threads
+                    ? page("https://www.threads.net/t/" + code + "/embed", browser)
+                    : page("https://www.instagram.com/p/" + code + "/embed/captioned/", browser);
+            all(embed, "\"video_url\":\"(https://[^\"]+)\"", videos);
+            all(embed, "<(?:video|source)[^>]+src=\"(https://[^\"]+)\"", videos);
+            if (threads) {
+                all(embed, "<img[^>]+src=\"(https://[^\"]+/t51\\.[0-9]+-15/[^\"]+)\"", images);
+            } else {
+                all(embed, "\"display_url\":\"(https://[^\"]+)\"", images);
+                if (images.isEmpty()) all(embed, "class=\"EmbeddedMediaImage\"[^>]*src=\"(https://[^\"]+)\"", images);
+                // coklu gonderide kapak resmi ilk ogeyle ayni: yalnizca ogeleri al
+                int side = embed.indexOf("edge_sidecar_to_children");
+                if (side >= 0) {
+                    java.util.LinkedHashSet<String> items = new java.util.LinkedHashSet<String>();
+                    all(embed.substring(side), "\"display_url\":\"(https://[^\"]+)\"", items);
+                    if (!items.isEmpty()) images = items;
+                }
+            }
+            if (videos.isEmpty() && images.isEmpty()) {
+                String og = page(threads ? link : "https://www.instagram.com/p/" + code + "/", bot);
+                all(og, "property=\"og:video(?::secure_url)?\" content=\"(https://[^\"]+)\"", videos);
+                if (looksVideo(og)) isVideo = true;
+                if (videos.isEmpty()) all(og, "property=\"og:image\" content=\"(https://[^\"]+/t51\\.[0-9]+-15/[^\"]+)\"", images);
+            }
+            if (looksVideo(embed)) isVideo = true;
         }
+        // video gonderisinde kapak resmini asla indirme
+        if (videos.isEmpty() && isVideo) throw new Exception("video");
         // kisa kodu sayiya cevir (dosya adi ve fotograf gruplama icin)
         String abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
         java.math.BigInteger id = java.math.BigInteger.ZERO;
@@ -391,9 +511,97 @@ public class ShareActivity extends Activity {
         return d;
     }
 
+    static volatile Context APP;
+
+    /* Son care: gonderiyi gizli bir tarayicida acip video etiketindeki adresi okur.
+       Yalnizca arka plan indirmesinden cagrilir (sayfa kopruyu beklerken calisamaz). */
+    static String web(final String url) throws Exception {
+        final Context c = APP;
+        if (c == null) return "";
+        final Handler main = new Handler(Looper.getMainLooper());
+        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        final String[] found = { "" };
+        final android.webkit.WebView[] view = { null };
+        final String js = "(function(){var v=document.querySelector('video');"
+                + "if(v){var s=v.currentSrc||v.src||'';if(s.indexOf('https://')===0)return s;v.muted=true;v.play();}"
+                + "var b=document.querySelector('[aria-label=\"Play\"],.EmbeddedMediaImage,.Embed [role=button]');"
+                + "if(b)b.click();return '';})()";
+        main.post(new Runnable() {
+            public void run() {
+                try {
+                    final android.webkit.WebView w = new android.webkit.WebView(c);
+                    view[0] = w;
+                    w.getSettings().setJavaScriptEnabled(true);
+                    w.getSettings().setDomStorageEnabled(true);
+                    w.getSettings().setMediaPlaybackRequiresUserGesture(false);
+                    w.getSettings().setUserAgentString("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36");
+                    w.setWebViewClient(new android.webkit.WebViewClient() {
+                        @Override
+                        public boolean shouldOverrideUrlLoading(android.webkit.WebView v, String u) {
+                            return !u.startsWith("https://");   // uygulamayi acmaya calisan baglantilar
+                        }
+                    });
+                    w.layout(0, 0, 1080, 1920);
+                    w.loadUrl(url);
+                    main.postDelayed(new Runnable() {
+                        public void run() {
+                            if (view[0] == null) return;
+                            final Runnable again = this;
+                            w.evaluateJavascript(js, new android.webkit.ValueCallback<String>() {
+                                public void onReceiveValue(String value) {
+                                    if (view[0] == null) return;
+                                    try {
+                                        String s = new JSONArray("[" + value + "]").optString(0);
+                                        if (s.startsWith("https://")) {
+                                            found[0] = s;
+                                            done.countDown();
+                                            return;
+                                        }
+                                    } catch (Exception ignored) {
+                                    }
+                                    main.postDelayed(again, 800);
+                                }
+                            });
+                        }
+                    }, 1500);
+                } catch (Throwable e) {
+                    done.countDown();
+                }
+            }
+        });
+        done.await(20, java.util.concurrent.TimeUnit.SECONDS);
+        main.post(new Runnable() {
+            public void run() {
+                android.webkit.WebView w = view[0];
+                view[0] = null;
+                if (w != null) w.destroy();
+            }
+        });
+        return found[0];
+    }
+
+    /* Normal cozum tutmazsa Instagram/Threads icin gizli tarayici denenir */
+    private static JSONObject resolveOrWeb(String link) throws Exception {
+        try {
+            return resolve(link);
+        } catch (Exception first) {
+            String host = new URL(link).getHost().toLowerCase(java.util.Locale.ROOT);
+            boolean threads = host.endsWith("threads.net") || host.endsWith("threads.com");
+            if (!threads && !host.endsWith("instagram.com")) throw first;
+            String code = find(link, "/(?:p|reel|reels|tv|post|t)/([A-Za-z0-9_-]+)");
+            if (code.length() == 0) code = find(http(link)[1], "/(?:p|reel|reels|tv|post|t)/([A-Za-z0-9_-]+)");
+            if (code.length() == 0) throw first;
+            String video = web(threads ? "https://www.threads.net/t/" + code + "/embed"
+                    : "https://www.instagram.com/p/" + code + "/embed/captioned/");
+            if (video.length() == 0 && !threads) video = web("https://www.instagram.com/reel/" + code + "/");
+            if (video.length() == 0) throw first;
+            return shape(code.replaceAll("\\W", ""), "", "", "", video, "", new JSONArray());
+        }
+    }
+
     static void download(Context c, String link, int nid, boolean all, AtomicBoolean stop) {
         try {
-            JSONObject d = resolve(link);
+            JSONObject d = resolveOrWeb(link);
             String id = d.optString("id", "" + System.currentTimeMillis()).replaceAll("\\W", "");
             JSONArray pics = d.optJSONArray("images");
             java.util.List<Long> ids = new java.util.ArrayList<Long>();
