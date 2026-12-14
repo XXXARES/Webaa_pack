@@ -159,4 +159,43 @@ public class ShareBridge {
             }
         });
     }
+
+    /* CORS engeline takilan baglantilarda dosya boyutunu (byte) doner. */
+    @JavascriptInterface
+    public long headSize(String url) {
+        try {
+            java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            h.setRequestMethod("HEAD");
+            h.setConnectTimeout(6000);
+            h.setReadTimeout(6000);
+            h.setInstanceFollowRedirects(true);
+            h.setRequestProperty("User-Agent", ShareActivity.MOBILE);
+            long len = h.getContentLength();
+            if (len > 0) return len;
+            String cl = h.getHeaderField("Content-Length");
+            return cl != null ? Long.parseLong(cl) : -1L;
+        } catch (Throwable e) {
+            return -1L;
+        }
+    }
+
+    /* CORS engeline takilan medya dosyalarini uygulama icinde Base64 olarak indirir. */
+    @JavascriptInterface
+    public String fetchB64(String url) {
+        try {
+            java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            h.setConnectTimeout(10000);
+            h.setReadTimeout(25000);
+            h.setInstanceFollowRedirects(true);
+            h.setRequestProperty("User-Agent", ShareActivity.MOBILE);
+            java.io.InputStream in = h.getInputStream();
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            for (int n; (n = in.read(buf)) > 0 && out.size() < 47185920; ) out.write(buf, 0, n);
+            in.close();
+            return android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP);
+        } catch (Throwable e) {
+            return "";
+        }
+    }
 }

@@ -183,7 +183,7 @@ public class ShareActivity extends Activity {
             String au = author == null ? "" : author.optString("unique_id", author.optString("nickname"));
             a.put(new JSONObject().put("au", au).put("desc", d.optString("title")).put("dm", dm).put("id", name).put("title", title).put("link", link)
                     .put("dur", d.optInt("duration")).put("th", abs(pic != null ? pic : d.optString("cover"))).put("cv", pic != null ? 1 : 0)
-                    .put("path", "Download/Webaa/" + name).put("ts", System.currentTimeMillis()));
+                    .put("path", ((pic != null || name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png") || name.endsWith(".webp")) ? "Pictures/Webaa/" : "Movies/Webaa/") + name).put("ts", System.currentTimeMillis()));
             p.edit().putString("list", a.toString()).commit();
         }
     }
@@ -1015,7 +1015,8 @@ public class ShareActivity extends Activity {
         DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
         r.setTitle(name);
         r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_HIDDEN);
-        r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Webaa/" + name);
+        boolean isPic = name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png") || name.endsWith(".webp");
+        r.setDestinationInExternalPublicDir(isPic ? Environment.DIRECTORY_PICTURES : Environment.DIRECTORY_MOVIES, "Webaa/" + name);
         DownloadManager m = (DownloadManager) c.getSystemService(Context.DOWNLOAD_SERVICE);
         try {
             return m.enqueue(r);
