@@ -30,14 +30,13 @@ import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/* Paylas menusunden gelen TikTok baglantisini ekran acmadan indirir. */
+/* Paylas menusunden gelen TikTok, X ve Pinterest baglantisini ekran acmadan indirir. */
 public class ShareActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         String text = getIntent().getStringExtra(Intent.EXTRA_TEXT);
-        Matcher m = Pattern.compile("https?://([a-z0-9-]+\\.)*tiktok\\.com/\\S+", Pattern.CASE_INSENSITIVE)
-                .matcher(text == null ? "" : text);
+        Matcher m = LINK.matcher(text == null ? "" : text);
         final Context c = getApplicationContext();
         if (m.find()) {
             final String link = m.group();
@@ -45,7 +44,7 @@ public class ShareActivity extends Activity {
             toast(c, "Video indiriliyor\u2026");
             start(c, link, nid, false);
         } else {
-            String warn = "Video indirilemiyor: yaln\u0131zca TikTok ba\u011flant\u0131lar\u0131";
+            String warn = "Video indirilemiyor: yaln\u0131zca TikTok, X ve Pinterest ba\u011flant\u0131lar\u0131";
             notice(c, 7001, warn, false);
             toast(c, warn);   // bildirim izni yoksa da kullanici sonucu gorur
         }
@@ -201,19 +200,126 @@ public class ShareActivity extends Activity {
         return u.startsWith("/") ? "https://www.tikwm.com" + u : u;
     }
 
+    /* Desteklenen baglanti: TikTok, X (Twitter), Pinterest */
+    static final Pattern LINK = Pattern.compile(
+            "https?://([a-z0-9-]+\\.)*(tiktok\\.com|twitter\\.com|x\\.com|pin\\.it|pinterest\\.[a-z]{2,3}(\\.[a-z]{2})?)/\\S+",
+            Pattern.CASE_INSENSITIVE);
+
+    static String[] http(String url) throws Exception {
+        HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+        h.setConnectTimeout(8000);
+        h.setReadTimeout(10000);
+        h.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android)");
+        InputStream in = h.getInputStream();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        for (int n; (n = in.read(buf)) > 0 && out.size() < 4000000; ) out.write(buf, 0, n);
+        in.close();
+        return new String[] { out.toString("UTF-8"), h.getURL().toString() };
+    }
+
+    private static String find(String text, String regex) {
+        Matcher m = Pattern.compile(regex).matcher(text);
+        return m.find() ? m.group(1) : "";
+    }
+
+    /* Her platformun cevabini TikTok (tikwm) ile ayni bicime cevirir. */
+    static JSONObject resolve(String link) throws Exception {
+        String host = new URL(link).getHost().toLowerCase(java.util.Locale.ROOT);
+        if (host.endsWith("tiktok.com")) {
+            return new JSONObject(http("https://www.tikwm.com/api/?hd=1&url=" + URLEncoder.encode(link, "UTF-8"))[0])
+                    .getJSONObject("data");
+        }
+        if (host.equals("x.com") || host.endsWith(".x.com") || host.endsWith("twitter.com")) return x(link);
+        return pin(link);
+    }
+
+    private static JSONObject x(String link) throws Exception {
+        String id = find(link, "/status(?:es)?/(\\d+)");
+        if (id.length() == 0) throw new Exception("baglanti");
+        JSONArray pics = new JSONArray();
+        String video = "", cover = "", text, nick, user;
+        try {
+            JSONObject t = new JSONObject(http("https://api.fxtwitter.com/status/" + id)[0]).getJSONObject("tweet");
+            JSONObject au = t.getJSONObject("author");
+            text = t.optString("text");
+            nick = au.optString("name");
+            user = au.optString("screen_name");
+            JSONObject media = t.optJSONObject("media");
+            JSONArray v = media == null ? null : media.optJSONArray("videos");
+            JSONArray p = media == null ? null : media.optJSONArray("photos");
+            if (v != null && v.length() > 0) {
+                video = v.getJSONObject(0).optString("url");
+                cover = v.getJSONObject(0).optString("thumbnail_url");
+            } else if (p != null) {
+                for (int i = 0; i < p.length(); i++) pics.put(p.getJSONObject(i).getString("url"));
+            }
+        } catch (Exception first) {
+            JSONObject t = new JSONObject(http("https://api.vxtwitter.com/Twitter/status/" + id)[0]);
+            text = t.optString("text");
+            nick = t.optString("user_name");
+            user = t.optString("user_screen_name");
+            JSONArray m = t.getJSONArray("media_extended");
+            for (int i = 0; i < m.length(); i++) {
+                JSONObject o = m.getJSONObject(i);
+                if ("image".equals(o.optString("type"))) pics.put(o.getString("url"));
+                else if (video.length() == 0) {
+                    video = o.optString("url");
+                    cover = o.optString("thumbnail_url");
+                }
+            }
+        }
+        return shape(id, text, nick, user, video, cover, video.length() > 0 ? new JSONArray() : pics);
+    }
+
+    private static JSONObject pin(String link) throws Exception {
+        String url = link;
+        if (new URL(url).getHost().equalsIgnoreCase("pin.it")) url = http(url)[1];
+        String id = find(url, "/pin/(?:[^/?#]*--)?(\\d+)");
+        if (id.length() == 0) throw new Exception("baglanti");
+        String video = "", image = "", text = "", nick = "", user = "";
+        boolean isVideo = false, known = false;
+        try {
+            JSONObject o = new JSONObject(http("https://widgets.pinterest.com/v3/pidgets/pins/info/?pin_ids=" + id)[0])
+                    .getJSONArray("data").getJSONObject(0);
+            text = o.optString("description").trim();
+            JSONObject p = o.optJSONObject("pinner");
+            if (p != null) {
+                nick = p.optString("full_name");
+                user = nick;
+            }
+            isVideo = o.optBoolean("is_video");
+            video = find(o.toString().replace("\\/", "/"), "\"url\":\"(https://[^\"]+?\\.mp4)\"");
+            JSONObject im = o.getJSONObject("images");
+            JSONObject big = im.optJSONObject("564x");
+            if (big == null) big = im.getJSONObject(im.keys().next());
+            image = big.getString("url").replace("/564x/", "/736x/");
+            known = true;
+        } catch (Exception ignored) {
+        }
+        if (video.length() == 0 && (isVideo || !known)) {
+            String page = http("https://www.pinterest.com/pin/" + id + "/")[0].replace("\\u002F", "/").replace("\\/", "/");
+            video = find(page, "(https://v[0-9]*\\.pinimg\\.com/videos/[^\"\\\\ ]+?\\.mp4)");
+            if (image.length() == 0) image = find(page, "property=\"og:image\"[^>]*content=\"(https://[^\"]+)\"");
+            if (video.length() == 0 && isVideo) throw new Exception("video");
+        }
+        JSONArray pics = new JSONArray();
+        if (video.length() == 0 && image.length() > 0) pics.put(image);
+        return shape(id, text, nick, user, video, image, pics);
+    }
+
+    private static JSONObject shape(String id, String text, String nick, String user, String video, String cover,
+            JSONArray pics) throws Exception {
+        if (video.length() == 0 && pics.length() == 0) throw new Exception("medya yok");
+        JSONObject d = new JSONObject().put("id", id).put("title", text).put("cover", cover).put("play", video)
+                .put("author", new JSONObject().put("nickname", nick).put("unique_id", user));
+        if (pics.length() > 0) d.put("images", pics);
+        return d;
+    }
+
     static void download(Context c, String link, int nid, boolean all, AtomicBoolean stop) {
         try {
-            HttpURLConnection h = (HttpURLConnection) new URL("https://www.tikwm.com/api/?hd=1&url="
-                    + URLEncoder.encode(link, "UTF-8")).openConnection();
-            h.setConnectTimeout(10000);
-            h.setReadTimeout(15000);
-            h.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android)");
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            InputStream in = h.getInputStream();
-            byte[] buf = new byte[8192];
-            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
-            in.close();
-            JSONObject d = new JSONObject(out.toString("UTF-8")).getJSONObject("data");
+            JSONObject d = resolve(link);
             String id = d.optString("id", "" + System.currentTimeMillis()).replaceAll("\\W", "");
             JSONArray pics = d.optJSONArray("images");
             java.util.List<Long> ids = new java.util.ArrayList<Long>();

@@ -14,6 +14,24 @@ public class ShareBridge {
     private final Activity a;
     ShareBridge(Activity a) { this.a = a; }
 
+    /* Baglantiyi cozer (CORS engeli olmadan); hata olursa bos doner. */
+    @JavascriptInterface
+    public String resolve(String link) {
+        try {
+            if (!ShareActivity.LINK.matcher(link).matches()) return "";
+            return ShareActivity.resolve(link).toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /* Sayfa dosyayi cekemezse yerel indirme. */
+    @JavascriptInterface
+    public void dl(String link) {
+        if (ShareActivity.LINK.matcher(link).matches())
+            ShareActivity.start(a.getApplicationContext(), link, link.hashCode(), true);
+    }
+
     /* Biten indirmeleri bir kez verir ve listeden siler. */
     @JavascriptInterface
     public String take() {
