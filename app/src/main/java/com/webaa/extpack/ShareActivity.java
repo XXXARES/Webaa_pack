@@ -321,7 +321,7 @@ public class ShareActivity extends Activity {
     private static JSONObject x(String link) throws Exception {
         String id = find(link, "/status(?:es)?/(\\d+)");
         if (id.length() == 0) throw new Exception("baglanti");
-        JSONArray pics = new JSONArray();
+        JSONArray pics = new JSONArray(), xQualOut = null;
         String video = "", cover = "", text, nick, user;
         try {
             JSONObject t = new JSONObject(http("https://api.fxtwitter.com/status/" + id)[0]).getJSONObject("tweet");
@@ -339,6 +339,7 @@ public class ShareActivity extends Activity {
                         all.put(part.getJSONObject(i).put("type", key.equals("videos") ? "video" : "photo"));
                 }
             }
+            xQualOut = new JSONArray();
             for (int i = 0; i < all.length(); i++) {
                 JSONObject o = all.getJSONObject(i);
                 String u = o.optString("url");
@@ -346,6 +347,21 @@ public class ShareActivity extends Activity {
                 else {
                     cover = o.optString("thumbnail_url");
                     pics.put(mark(u, cover));
+                    JSONArray vars = o.optJSONArray("variants");
+                    if (all.length() == 1 && vars != null) {
+                        java.util.List<JSONObject> vl = new java.util.ArrayList<JSONObject>();
+                        for (int k = 0; k < vars.length(); k++) {
+                            JSONObject vo = vars.optJSONObject(k);
+                            if (vo != null && vo.optString("content_type").contains("mp4") && vo.optString("url").startsWith("http"))
+                                vl.add(vo);
+                        }
+                        java.util.Collections.sort(vl, new java.util.Comparator<JSONObject>() {
+                            public int compare(JSONObject a, JSONObject b) {
+                                return Integer.compare(b.optInt("bitrate"), a.optInt("bitrate"));
+                            }
+                        });
+                        for (JSONObject vo : vl) xQualOut.put(new JSONObject().put("url", vo.optString("url")));
+                    }
                 }
             }
         } catch (Exception first) {
@@ -369,7 +385,9 @@ public class ShareActivity extends Activity {
         } else if (pics.length() > 1) {
             cover = "";
         }
-        return shape(id, text, nick, user, video, cover, pics);
+        JSONObject res = shape(id, text, nick, user, video, cover, pics);
+        if (xQualOut != null && xQualOut.length() > 1) res.put("qualities", xQualOut);
+        return res;
     }
 
     private static JSONObject pin(String link) throws Exception {
