@@ -32,6 +32,20 @@ public class ShareBridge {
             ShareActivity.start(a.getApplicationContext(), link, link.hashCode(), true);
     }
 
+    /* Sayfada secilen ogeleri arka planda indirir. idx: "0,2,3" */
+    @JavascriptInterface
+    public void dlSel(String link, String idx) {
+        if (!ShareActivity.LINK.matcher(link).matches()) return;
+        java.util.Set<Integer> sel = new java.util.HashSet<Integer>();
+        try {
+            for (String s : idx.split(",")) sel.add(Integer.parseInt(s.trim()));
+        } catch (NumberFormatException e) {
+            return;
+        }
+        ShareActivity.SEL.put(link.hashCode(), sel);
+        ShareActivity.start(a.getApplicationContext(), link, link.hashCode(), true);
+    }
+
     /* Biten indirmeleri bir kez verir ve listeden siler. */
     @JavascriptInterface
     public String take() {
@@ -53,6 +67,7 @@ public class ShareBridge {
                             o.put("size", fd.getStatSize());
                             fd.close();
                         } catch (Exception ignored) { }
+                        if (o.optString("id").endsWith(".mp4")) frame(u, o);
                         done.put(o);
                     } else if (st != DownloadManager.STATUS_FAILED) {
                         rest.put(o);
@@ -61,6 +76,32 @@ public class ShareBridge {
                 p.edit().putString("list", rest.toString()).commit();
             } catch (Exception ignored) { }
             return done.toString();
+        }
+    }
+
+    /* Onizleme resmi inen videonun kendisinden alinir (uzak kapak adresleri engellenebiliyor) */
+    private void frame(Uri u, JSONObject o) {
+        android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+        try {
+            r.setDataSource(a, u);
+            android.graphics.Bitmap b = r.getFrameAtTime(400000);
+            if (b != null) {
+                int h = Math.max(1, Math.min(400, 220 * b.getHeight() / b.getWidth()));
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                android.graphics.Bitmap.createScaledBitmap(b, 220, h, true)
+                        .compress(android.graphics.Bitmap.CompressFormat.JPEG, 60, out);
+                o.put("th", "data:image/jpeg;base64,"
+                        + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP));
+                o.put("cv", 1);
+            }
+            String d = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
+            if (d != null) o.put("dur", Long.parseLong(d) / 1000);
+        } catch (Exception ignored) {
+        } finally {
+            try {
+                r.release();
+            } catch (Exception ignored) {
+            }
         }
     }
 
