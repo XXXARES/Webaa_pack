@@ -58,6 +58,8 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
     private boolean edge = false;
     private boolean share = false;
     private boolean bg = false;
+    private boolean bridge = false;
+    private boolean cleanUa = false;
     private boolean link = false;
     private String dlScheme = "";
     private String dlHost = "";
@@ -139,7 +141,9 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
             spa = j.optBoolean("spa", false) && site.length() == 0 && Build.VERSION.SDK_INT >= 26;
             analytics = j.optBoolean("analytics", false) && fcm;
             upd = j.optString("upd", "");
-            return share || bio || notif || fcm || seg || edge || bg || link || spa || upd.length() > 0;
+            bridge = j.optBoolean("bridge", false);
+            cleanUa = j.optBoolean("cleanUa", false);
+            return share || bio || notif || fcm || seg || edge || bg || link || spa || upd.length() > 0 || bridge || cleanUa;
         } catch (Throwable e) {
             return false;
         }
@@ -221,12 +225,25 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
     private void attach(Activity a) {
         try {
             if (a == null || !MAIN.equals(a.getClass().getName())) return;
-            if (!share && !bio && !notif && !fcm && !edge && !link && !spa) return;
+            if (!share && !bio && !notif && !fcm && !edge && !link && !spa && !bridge && !cleanUa) return;
             WebView w = findWebView(a.findViewById(android.R.id.content));
             if (w == null) return;
             if (webRef != null && webRef.get() == w) return;
+            if (bridge || cleanUa) {
+                try {
+                    android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+                    cm.setAcceptCookie(true);
+                    cm.setAcceptThirdPartyCookies(w, true);
+                } catch (Throwable ignored) {}
+            }
+            if (cleanUa) {
+                try {
+                    String ua = w.getSettings().getUserAgentString();
+                    if (ua != null) w.getSettings().setUserAgentString(ua.replace("; wv)", ")").replace("Version/4.0 ", ""));
+                } catch (Throwable ignored) {}
+            }
             if (bio) w.addJavascriptInterface(new BioBridge(a, w), "WebaaBioNative");
-            if (notif || fcm) w.addJavascriptInterface(new Js(a), "WebaaAndroid");
+            if (notif || fcm || bridge) w.addJavascriptInterface(new Js(a), "WebaaAndroid");
             if (share) w.addJavascriptInterface(new ShareBridge(a), "WebaaShare");
             if (edge) {
                 w.addJavascriptInterface(new Insets(), "WebaaInsetsNative");
@@ -601,6 +618,97 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
                 FirebaseMessaging.getInstance().unsubscribeFromTopic(topic);
             } catch (Throwable ignored) {
             }
+        }
+
+        @JavascriptInterface
+        public boolean copyText(String text) {
+            if (!bridge) return false;
+            try {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null) return false;
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Webaa", text == null ? "" : text));
+                return true;
+            } catch (Throwable e) { return false; }
+        }
+
+        @JavascriptInterface
+        public String readText() {
+            if (!bridge) return "";
+            try {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null || cm.getPrimaryClip() == null || cm.getPrimaryClip().getItemCount() == 0) return "";
+                CharSequence cs = cm.getPrimaryClip().getItemAt(0).coerceToText(act);
+                return cs == null ? "" : cs.toString();
+            } catch (Throwable e) { return ""; }
+        }
+
+        @JavascriptInterface
+        public void toast(final String msg, final boolean longDur) {
+            if (!bridge) return;
+            act.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        android.widget.Toast.makeText(act, msg == null ? "" : msg, longDur ? android.widget.Toast.LENGTH_LONG : android.widget.Toast.LENGTH_SHORT).show();
+                    } catch (Throwable ignored) {}
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean openExternal(String url) {
+            if (!bridge || url == null || url.length() == 0) return false;
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                act.startActivity(i);
+                return true;
+            } catch (Throwable e) { return false; }
+        }
+
+        @JavascriptInterface
+        @SuppressWarnings("deprecation")
+        public String appInfo() {
+            if (!bridge) return "{}";
+            try {
+                android.content.pm.PackageInfo info = act.getPackageManager().getPackageInfo(act.getPackageName(), 0);
+                long code = Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : (long) info.versionCode;
+                return new org.json.JSONObject()
+                    .put("packageName", act.getPackageName())
+                    .put("versionName", info.versionName == null ? "" : info.versionName)
+                    .put("versionCode", code)
+                    .put("native", true)
+                    .toString();
+            } catch (Throwable e) { return "{}"; }
+        }
+
+        @JavascriptInterface
+        public void exitApp() {
+            if (!bridge) return;
+            act.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try { act.finishAffinity(); } catch (Throwable ignored) {}
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void setPref(String key, String value) {
+            if (!bridge || key == null) return;
+            act.getSharedPreferences("webaa_prefs", Context.MODE_PRIVATE).edit().putString(key, value == null ? "" : value).apply();
+        }
+
+        @JavascriptInterface
+        public String getPref(String key, String def) {
+            if (!bridge || key == null) return def == null ? "" : def;
+            String v = act.getSharedPreferences("webaa_prefs", Context.MODE_PRIVATE).getString(key, def);
+            return v == null ? (def == null ? "" : def) : v;
+        }
+
+        @JavascriptInterface
+        public void removePref(String key) {
+            if (!bridge || key == null) return;
+            act.getSharedPreferences("webaa_prefs", Context.MODE_PRIVATE).edit().remove(key).apply();
         }
     }
 
