@@ -82,6 +82,7 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
     static volatile boolean pendingVi = false;
     /** Fotograf secimi istenen baglanti (bildirimdeki "Sec"). */
     static volatile String pendingPick = null;
+    static volatile String pendingAct = null;
 
     private static volatile ExtBoot self = null;
     private static WeakReference<Activity> front = null;
@@ -544,6 +545,45 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
             ExtNotif.cancel(act, id);
         }
 
+        /** Ilerleme / durum bildirimi (cubuk, tuslar, kucuk resim). pct < 0: belirsiz ilerleme. */
+        @JavascriptInterface
+        public void progressNotify(String key, String title, String body, int pct, boolean ongoing, String actions) {
+            if (!notif) return;
+            ExtNotif.progress(act, key, title, body, pct, ongoing, actions);
+        }
+
+        @JavascriptInterface
+        public void clearNotify(String key) {
+            if (!notif) return;
+            ExtNotif.clear(act, key);
+        }
+
+        /** Bildirimdeki tusa basilinca gelen eylem: "anahtar:eylem"; okununca silinir. */
+        @JavascriptInterface
+        public String takeAction() {
+            String s = pendingAct;
+            pendingAct = null;
+            return s == null ? "" : s;
+        }
+
+        /** Is baslarken on plan hizmeti: uygulama arka plana gitse de surec canli kalir. */
+        @JavascriptInterface
+        public boolean jobStart(String key, String title, String body) {
+            if (!notif) return false;
+            ExtNotif.clear(act, key);
+            return BgService.jobStart(act, key, title, body);
+        }
+
+        @JavascriptInterface
+        public void jobStop() {
+            BgService.jobStop(act);
+        }
+
+        @JavascriptInterface
+        public int progressApi() {
+            return 1;
+        }
+
         @JavascriptInterface
         public void requestNotificationPermission() {
             act.runOnUiThread(new Runnable() {
@@ -656,6 +696,19 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
         }
 
         @JavascriptInterface
+        public boolean openBrowser(String url) {
+            if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return false;
+            try {
+                Intent i = new Intent(act, BrowserActivity.class);
+                i.putExtra("url", url);
+                act.startActivity(i);
+                return true;
+            } catch (Throwable e) {
+                return openExternal(url);
+            }
+        }
+
+        @JavascriptInterface
         public boolean openExternal(String url) {
             if (!bridge || url == null || url.length() == 0) return false;
             try {
@@ -721,7 +774,7 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
     public void onActivityResumed(Activity a) {
         attach(a);
         if (seg && MAIN.equals(a.getClass().getName())) syncSeg(a.getApplicationContext());
-        startBg(a);
+        // Kalici "Arka planda calisiyor" bildirimi kapatildi; BgService yalnizca aktif islerde (jobStart -> jobStop) calisir.
         try {
             openPending(a);
             if (fcm && MAIN.equals(a.getClass().getName())) {

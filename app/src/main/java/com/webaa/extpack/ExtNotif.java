@@ -9,8 +9,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
 import android.os.Build;
 import java.util.Map;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Uygulamaya bagli Android bildirimleri: kanal, aninda gosterim, zamanlama ve iptal (kaynak projedeki Notifier ile ayni davranis). */
@@ -58,6 +62,147 @@ final class ExtNotif {
                     .setAutoCancel(true)
                     .setContentIntent(PendingIntent.getActivity(c, id, open, flags()));
             nm.notify(id, nb.build());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static final String CHP = "webaa_progress";
+
+    /** Ayni anahtar hep ayni bildirim numarasini verir: bildirim yerinde guncellenir. */
+    static int idOf(String key) {
+        return 20000 + ((key == null ? 0 : key.hashCode()) & 0x7fffffff) % 70000;
+    }
+
+    private static void channelProgress(Context c) {
+        if (Build.VERSION.SDK_INT < 26) return;
+        try {
+            NotificationManager m = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (m != null && m.getNotificationChannel(CHP) == null) {
+                NotificationChannel ch = new NotificationChannel(CHP, "\u0130lerleme", NotificationManager.IMPORTANCE_LOW);
+                ch.setSound(null, null);
+                ch.enableVibration(false);
+                m.createNotificationChannel(ch);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Bitmap thumb(Context c, String u) {
+        try {
+            Uri uri = Uri.parse(u);
+            if (Build.VERSION.SDK_INT >= 29) return c.getContentResolver().loadThumbnail(uri, new android.util.Size(640, 360), null);
+            java.io.InputStream in = c.getContentResolver().openInputStream(uri);
+            if (in == null) return null;
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inSampleSize = 4;
+            Bitmap b = BitmapFactory.decodeStream(in, null, o);
+            in.close();
+            return b;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /**
+     * Ilerleme / durum bildirimi. actions: [{l:etiket, a:eylem, t:"v"|"s"|"b"|"", u:adres, m:tur}] ya da {th:kucukResimAdresi, a:[...]}.
+     * t=v: dosyayi ac, t=s: paylas, t=b: uygulamayi one getirmeden sayfaya iletir (Iptal), bos: uygulamayi acar ve eylemi sayfaya iletir (Tekrar dene).
+     */
+    static Notification build(Context c, String key, String title, String body, int pct, boolean ongoing, String actions) {
+        channel(c);
+        channelProgress(c);
+        int id = idOf(key);
+        Intent open = c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
+        if (open == null) open = new Intent();
+        String t = title != null ? title : "";
+        String b = body != null ? body : "";
+        Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, ongoing ? CHP : CH) : new Notification.Builder(c);
+        nb.setSmallIcon(c.getApplicationInfo().icon)
+                .setContentTitle(t)
+                .setContentText(b)
+                .setStyle(new Notification.BigTextStyle().bigText(b))
+                .setOnlyAlertOnce(ongoing)
+                .setOngoing(ongoing)
+                .setAutoCancel(!ongoing)
+                .setContentIntent(PendingIntent.getActivity(c, id, open, flags()));
+        if (ongoing) nb.setProgress(100, Math.max(0, Math.min(100, pct)), pct < 0);
+        if (Build.VERSION.SDK_INT < 26) nb.setPriority(ongoing ? Notification.PRIORITY_LOW : Notification.PRIORITY_DEFAULT);
+        JSONArray arr = null;
+        String th = null;
+        if (actions != null && actions.length() > 1) {
+            try {
+                if (actions.charAt(0) == '{') {
+                    JSONObject o = new JSONObject(actions);
+                    th = o.optString("th", "");
+                    arr = o.optJSONArray("a");
+                } else {
+                    arr = new JSONArray(actions);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (th != null && th.length() > 0) {
+            Bitmap bm = thumb(c, th);
+            if (bm != null) {
+                nb.setLargeIcon(bm);
+                nb.setStyle(new Notification.BigPictureStyle().bigPicture(bm).setBigContentTitle(t).setSummaryText(b));
+            }
+        }
+        if (arr != null) {
+            for (int i = 0; i < arr.length() && i < 3; i++) {
+                try {
+                    JSONObject o = arr.getJSONObject(i);
+                    String label = o.optString("l", "");
+                    String act = o.optString("a", "");
+                    String uri = o.optString("u", "");
+                    String mime = o.optString("m", "*/*");
+                    String ty = o.optString("t", "");
+                    if (label.length() == 0) continue;
+                    int rc = id * 10 + i;
+                    PendingIntent pi;
+                    if ("v".equals(ty) && uri.length() > 0) {
+                        Intent v = new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(uri), mime)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        pi = PendingIntent.getActivity(c, rc, v, flags());
+                    } else if ("s".equals(ty) && uri.length() > 0) {
+                        Intent s = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, Uri.parse(uri))
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        Intent ch = Intent.createChooser(s, label).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        pi = PendingIntent.getActivity(c, rc, ch, flags());
+                    } else if ("b".equals(ty)) {
+                        Intent r = new Intent(c, DlReceiver.class).setAction("webaa.JOB").putExtra("key", key).putExtra("act", act);
+                        pi = PendingIntent.getBroadcast(c, rc, r, flags());
+                    } else {
+                        Intent n = new Intent(c, OpenActivity.class).putExtra("job", key).putExtra("act", act).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        pi = PendingIntent.getActivity(c, rc, n, flags());
+                    }
+                    nb.addAction(0, label, pi);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return nb.build();
+    }
+
+    static void progress(Context c, String key, String title, String body, int pct, boolean ongoing, String actions) {
+        try {
+            if (Build.VERSION.SDK_INT >= 33 && c.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return;
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            int id = idOf(key);
+            if (ongoing && BgService.jobOn && key != null && key.equals(BgService.jobKey)) {
+                id = BgService.JOB_ID;
+            } else if (!ongoing) {
+                nm.cancel(id);
+            }
+            nm.notify(id, build(c, key, title, body, pct, ongoing, actions));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static void clear(Context c, String key) {
+        try {
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(idOf(key));
         } catch (Throwable ignored) {
         }
     }

@@ -16,6 +16,11 @@ public class OpenActivity extends Activity {
                 ExtBoot.pendingPick = pick;
                 ((android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(getIntent().getIntExtra("nid", 0));
             }
+            String job = getIntent() != null ? getIntent().getStringExtra("job") : null;
+            if (job != null) {
+                ExtBoot.pendingAct = job + ":" + getIntent().getStringExtra("act");
+                ((android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(ExtNotif.idOf(job));
+            }
             String u = getIntent() != null ? getIntent().getStringExtra("url") : null;
             // Push baglantisi, bildirime kapaliyken dokunulmus gibi ayni kurallarla acilir (Links)
             if (u != null && getIntent().getBooleanExtra("push", false)) ExtBoot.pendingLink = u;

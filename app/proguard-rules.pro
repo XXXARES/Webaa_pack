@@ -9,3 +9,10 @@
 -keep class io.grpc.** { *; }
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite { <fields>; }
 -keep class com.google.firebase.analytics.FirebaseAnalytics { *; }
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }
+-keep class com.webaa.extpack.ExtBoot$Js { *; }
+-keep class com.webaa.extpack.ExtNotif { *; }
+-keep class com.webaa.extpack.BgService { *; }
+-keep class com.webaa.extpack.DlReceiver { *; }
+-keep class com.webaa.extpack.OpenActivity { *; }
