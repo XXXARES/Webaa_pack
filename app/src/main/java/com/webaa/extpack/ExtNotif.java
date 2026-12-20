@@ -47,10 +47,11 @@ final class ExtNotif {
             if (nm == null) return;
             Intent open;
             if (url != null && url.length() > 0) {
-                open = new Intent(c, OpenActivity.class).putExtra("url", url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                open = new Intent(c, OpenActivity.class).putExtra("url", url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             } else {
                 open = c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
                 if (open == null) open = new Intent();
+                open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             }
             String t = title != null ? title : "";
             String b = body != null ? body : "";
@@ -113,6 +114,7 @@ final class ExtNotif {
         int id = idOf(key);
         Intent open = c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
         if (open == null) open = new Intent();
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         String t = title != null ? title : "";
         String b = body != null ? body : "";
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, ongoing ? CHP : CH) : new Notification.Builder(c);
@@ -172,7 +174,7 @@ final class ExtNotif {
                         Intent r = new Intent(c, DlReceiver.class).setAction("webaa.JOB").putExtra("key", key).putExtra("act", act);
                         pi = PendingIntent.getBroadcast(c, rc, r, flags());
                     } else {
-                        Intent n = new Intent(c, OpenActivity.class).putExtra("job", key).putExtra("act", act).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        Intent n = new Intent(c, OpenActivity.class).putExtra("job", key).putExtra("act", act).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                         pi = PendingIntent.getActivity(c, rc, n, flags());
                     }
                     nb.addAction(0, label, pi);

@@ -26,7 +26,7 @@ public class OpenActivity extends Activity {
             if (u != null && getIntent().getBooleanExtra("push", false)) ExtBoot.pendingLink = u;
             else if (safe(u)) ExtBoot.pendingUrl = u.trim();
             Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
-            if (i != null) startActivity(i);
+            if (i != null) { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP); startActivity(i); }
         } catch (Throwable ignored) {
         }
         finish();

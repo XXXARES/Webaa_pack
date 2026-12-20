@@ -79,6 +79,7 @@ public class BgService extends Service {
                 }
                 Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
                 if (open == null) open = new Intent();
+                open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 int pf = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
                 Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CH) : new Notification.Builder(this);
                 n = b.setContentTitle(getApplicationInfo().loadLabel(getPackageManager()))
