@@ -69,30 +69,13 @@ public class ShareBridge {
                         } catch (Exception ignored) { }
                         if (o.optString("id").endsWith(".mp4")) frame(u, o);
                         done.put(o);
-                    } else if (st == DownloadManager.STATUS_FAILED) {
-                        ShareActivity.logErr(a, o.optString("link"), "Video indirilemedi");
-                    } else {
+                    } else if (st != DownloadManager.STATUS_FAILED) {
                         rest.put(o);
                     }
                 }
                 p.edit().putString("list", rest.toString()).commit();
             } catch (Exception ignored) { }
             return done.toString();
-        }
-    }
-
-
-    /* Paylasim hatalarini bir kez verir ve listeden siler. */
-    @JavascriptInterface
-    public String takeLogs() {
-        synchronized (ShareActivity.class) {
-            try {
-                SharedPreferences p = a.getSharedPreferences("webaa_share", 0);
-                String out = p.getString("logs", "[]");
-                p.edit().putString("logs", "[]").commit();
-                return out;
-            } catch (Exception ignored) { }
-            return "[]";
         }
     }
 

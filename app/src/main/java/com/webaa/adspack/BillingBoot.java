@@ -196,7 +196,7 @@ public class BillingBoot extends ContentProvider implements Application.Activity
             QueryProductDetailsParams prm = QueryProductDetailsParams.newBuilder().setProductList(one).build();
             client.queryProductDetailsAsync(prm, (r, list) -> {
                 ProductDetails d = null;
-                if (r.getResponseCode() == BillingClient.BillingResponseCode.OK && list != null && !list.isEmpty()) d = list.get(0);
+                if (r.getResponseCode() == BillingClient.BillingResponseCode.OK && list != null && !list.getProductDetailsList().isEmpty()) d = list.getProductDetailsList().get(0);
                 cb.on(d);
             });
         } catch (Throwable t) {

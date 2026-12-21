@@ -172,26 +172,6 @@ public class ShareActivity extends Activity {
         manager(c).cancel(nid);
     }
 
-
-    static void logErr(Context c, String link, String why) {
-        if (link == null || link.length() == 0) return;
-        synchronized (ShareActivity.class) {
-            try {
-                SharedPreferences p = c.getSharedPreferences("webaa_share", 0);
-                JSONArray a = new JSONArray(p.getString("logs", "[]"));
-                JSONArray n = new JSONArray();
-                n.put(new JSONObject().put("link", link).put("ok", false)
-                        .put("why", (why == null || why.length() == 0) ? "Video indirilemedi" : why)
-                        .put("title", "").put("ts", System.currentTimeMillis()));
-                for (int i = 0; i < a.length() && n.length() < 60; i++) {
-                    JSONObject o = a.getJSONObject(i);
-                    if (!link.equals(o.optString("link"))) n.put(o);
-                }
-                p.edit().putString("logs", n.toString()).commit();
-            } catch (Exception ignored) { }
-        }
-    }
-
     /* Inen dosyayi gecmise yazar, indirme basarisiz olursa bildirir. */
     static void track(Context c, long dm, String name, JSONObject d, String link, String pic) throws Exception {
         synchronized (ShareActivity.class) {
@@ -1042,7 +1022,6 @@ public class ShareActivity extends Activity {
                         ? "Video indirilemedi (" + e.getMessage() + ")" : "Video indirilemedi";
                 if (!why.equals("Video indirilemedi") && report(c, link, String.valueOf(e)))
                     why += " - rapor: Download/Webaa";
-                logErr(c, link, why);
                 notice(c, nid, why, false);
                 toast(c, why);
             }
