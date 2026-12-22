@@ -19,6 +19,17 @@ import org.json.JSONObject;
 
 /** Uygulamaya bagli Android bildirimleri: kanal, aninda gosterim, zamanlama ve iptal (kaynak projedeki Notifier ile ayni davranis). */
 final class ExtNotif {
+
+    /* Uygulama kendi durum çubuğu simgesini (saydam zeminli, beyaz PNG) getirdiyse o, yoksa eskisi kullanılır */
+    static android.graphics.drawable.Icon statIcon(Context c, int other) {
+        try (java.io.InputStream in = c.getAssets().open("webaa_stat.png")) {
+            android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeStream(in);
+            if (bm != null) return android.graphics.drawable.Icon.createWithBitmap(bm);
+        } catch (java.io.IOException e) {
+            // dosya yok
+        }
+        return android.graphics.drawable.Icon.createWithResource(c, other);
+    }
     static final String CH = "webaa_default";
 
     private ExtNotif() {
@@ -55,7 +66,7 @@ final class ExtNotif {
             String t = title != null ? title : "";
             String b = body != null ? body : "";
             Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, CH) : new Notification.Builder(c);
-            nb.setSmallIcon(c.getApplicationInfo().icon)
+            nb.setSmallIcon(statIcon(c, c.getApplicationInfo().icon))
                     .setContentTitle(t)
                     .setContentText(b)
                     .setStyle(new Notification.BigTextStyle().bigText(b))
@@ -116,7 +127,7 @@ final class ExtNotif {
         String t = title != null ? title : "";
         String b = body != null ? body : "";
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, ongoing ? CHP : CH) : new Notification.Builder(c);
-        nb.setSmallIcon(c.getApplicationInfo().icon)
+        nb.setSmallIcon(statIcon(c, c.getApplicationInfo().icon))
                 .setContentTitle(t)
                 .setContentText(b)
                 .setStyle(new Notification.BigTextStyle().bigText(b))

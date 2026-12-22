@@ -10,12 +10,6 @@ public class OpenActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         try {
-            if (getIntent() != null && getIntent().getBooleanExtra("vi", false)) ExtBoot.pendingVi = true;
-            String pick = getIntent() != null ? getIntent().getStringExtra("pick") : null;
-            if (pick != null) {
-                ExtBoot.pendingPick = pick;
-                ((android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(getIntent().getIntExtra("nid", 0));
-            }
             String job = getIntent() != null ? getIntent().getStringExtra("job") : null;
             if (job != null) {
                 ExtBoot.pendingAct = job + ":" + getIntent().getStringExtra("act");

@@ -83,7 +83,7 @@ public class BgService extends Service {
                 Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CH) : new Notification.Builder(this);
                 n = b.setContentTitle(getApplicationInfo().loadLabel(getPackageManager()))
                         .setContentText("Arka planda \u00e7al\u0131\u015f\u0131yor")
-                        .setSmallIcon(android.R.drawable.stat_notify_sync)
+                        .setSmallIcon(ExtNotif.statIcon(this, android.R.drawable.stat_notify_sync))
                         .setContentIntent(PendingIntent.getActivity(this, 0, open, pf))
                         .setOngoing(true)
                         .build();
