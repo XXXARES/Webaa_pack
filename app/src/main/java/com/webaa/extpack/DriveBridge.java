@@ -71,7 +71,45 @@ public class DriveBridge {
         else a.getApplicationContext().registerReceiver(r, f);
     }
 
-    @JavascriptInterface public void change() { a.getSharedPreferences("webaa", 0).edit().remove("drvAcc").apply(); token(""); }
+    /* Play'de yayınla: Google ile giriş. Yedekleme hesabından ayrı saklanır. */
+    static final String PLAY_SCOPE = "oauth2:https://www.googleapis.com/auth/androidpublisher https://www.googleapis.com/auth/playdeveloperreporting";
+
+    void sendPlay(String t, String e) {
+        final String js = "window.__play&&__play(" + JSONObject.quote(t) + "," + JSONObject.quote(e) + ")";
+        a.runOnUiThread(() -> w.evaluateJavascript(js, null));
+    }
+
+    /* Önbellekteki anahtarın süresi dolmuş olabilir: ilk alınan geçersiz sayılıp tazesi istenir. */
+    void fetchPlay(String name, boolean fresh) {
+        AccountManager.get(a).getAuthToken(new Account(name, "com.google"), PLAY_SCOPE, (Bundle) null, a, f -> {
+            try {
+                String t = f.getResult().getString(AccountManager.KEY_AUTHTOKEN, "");
+                if (!fresh) { AccountManager.get(a).invalidateAuthToken("com.google", t); fetchPlay(name, true); return; }
+                a.getSharedPreferences("webaa", 0).edit().putString("playAcc", name).apply();
+                sendPlay(t, "");
+            } catch (android.accounts.OperationCanceledException e) { sendPlay("", "cancel"); }
+            catch (Exception e) { sendPlay("", String.valueOf(e.getMessage())); }
+        }, null);
+    }
+
+    @JavascriptInterface public String playAccount() { return a.getSharedPreferences("webaa", 0).getString("playAcc", ""); }
+
+    @JavascriptInterface public void playSignOut() { a.getSharedPreferences("webaa", 0).edit().remove("playAcc").apply(); }
+
+    @JavascriptInterface public void playToken(final boolean choose) {
+        a.runOnUiThread(() -> {
+            if (!choose && playAccount().length() > 0) { fetchPlay(playAccount(), false); return; }
+            Picker p = new Picker();
+            Bundle args = new Bundle();
+            args.putBoolean("play", true);
+            p.setArguments(args);
+            a.getFragmentManager().beginTransaction().add(p, "webaaPlay").commitAllowingStateLoss();
+        });
+    }
+
+    @JavascriptInterface public void change() { a.runOnUiThread(this::pick); }
+
+    private void pick() { a.getFragmentManager().beginTransaction().add(new Picker(), "webaaDrive").commitAllowingStateLoss(); }
 
     @JavascriptInterface public String account() { return saved(); }
 
@@ -79,8 +117,7 @@ public class DriveBridge {
         a.runOnUiThread(() -> {
             if (old.length() > 0) AccountManager.get(a).invalidateAuthToken("com.google", old);
             if (saved().length() > 0) { fetch(saved()); return; }
-            Picker p = new Picker();
-            a.getFragmentManager().beginTransaction().add(p, "webaaDrive").commitAllowingStateLoss();
+            pick();
         });
     }
 
@@ -93,7 +130,10 @@ public class DriveBridge {
         @Override public void onActivityResult(int rq, int rs, Intent d) {
             String n = d == null ? null : d.getStringExtra(AccountManager.KEY_ACCOUNT_NAME);
             Activity act = getActivity();
-            if (current != null && act != null) {
+            boolean play = getArguments() != null && getArguments().getBoolean("play");
+            if (current != null && act != null && play) {
+                if (n == null) current.sendPlay("", "cancel"); else current.fetchPlay(n, false);
+            } else if (current != null && act != null) {
                 if (n == null) current.send("", "Hesap se\u00e7ilmedi");
                 else { act.getSharedPreferences("webaa", 0).edit().putString("drvAcc", n).apply(); current.fetch(n); }
             }
