@@ -86,6 +86,7 @@ public class AdsBoot extends ContentProvider implements Application.ActivityLife
     private boolean top = false;
     private boolean custom = false;
     private boolean ump = true;
+    private volatile boolean privacyReq = false;
     private boolean started = false;
     private boolean consentAsked = false;
     private boolean adFull = false;
@@ -220,9 +221,11 @@ public class AdsBoot extends ContentProvider implements Application.ActivityLife
                 new ConsentInformation.OnConsentInfoUpdateSuccessListener() {
                     @Override
                     public void onConsentInfoUpdateSuccess() {
+                        updatePrivacy(ci);
                         UserMessagingPlatform.loadAndShowConsentFormIfRequired(a, new ConsentForm.OnConsentFormDismissedListener() {
                             @Override
                             public void onConsentFormDismissed(FormError e) {
+                                updatePrivacy(ci);
                                 if (ci.canRequestAds()) startAds();
                             }
                         });
@@ -234,6 +237,7 @@ public class AdsBoot extends ContentProvider implements Application.ActivityLife
                         if (ci.canRequestAds()) startAds();
                     }
                 });
+            updatePrivacy(ci);
             if (ci.canRequestAds()) startAds();
         } catch (Throwable ignored) {
             // onay formu calismazsa reklam baslatilmaz, uygulama acik kalir
@@ -546,6 +550,38 @@ public class AdsBoot extends ContentProvider implements Application.ActivityLife
     }
 
     /** Sayfanin cagirdigi yerel kopru (window.WebaaAdsNative). */
+    /** Kullanici onay secimini sonradan degistirebilsin (Google UMP zorunlulugu). */
+    private void showPrivacyForm(final int id) {
+        try {
+            final Activity act = curAct();
+            if (act == null || !ump) {
+                reply(id, "{\"shown\":false,\"reason\":\"unavailable\"}");
+                return;
+            }
+            UserMessagingPlatform.showPrivacyOptionsForm(act, new ConsentForm.OnConsentFormDismissedListener() {
+                @Override
+                public void onConsentFormDismissed(FormError e) {
+                    try {
+                        if (UserMessagingPlatform.getConsentInformation(act).canRequestAds()) startAds();
+                    } catch (Throwable ignored) {
+                    }
+                    reply(id, "{\"shown\":" + (e == null) + "}");
+                }
+            });
+        } catch (Throwable t) {
+            reply(id, "{\"shown\":false,\"reason\":\"error\"}");
+        }
+    }
+
+    private void updatePrivacy(ConsentInformation ci) {
+        try {
+            privacyReq = ci.getPrivacyOptionsRequirementStatus() == ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED;
+            WebView w = webRef == null ? null : webRef.get();
+            if (w != null) w.evaluateJavascript("window.dispatchEvent(new Event('webaa-consent'))", null);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public class Js {
         @JavascriptInterface
         public void showInterstitial(final int id) {
@@ -596,6 +632,21 @@ public class AdsBoot extends ContentProvider implements Application.ActivityLife
         public void page() {
             ui.post(pageRun);
         }
+
+        @JavascriptInterface
+        public boolean privacyRequired() {
+            return privacyReq;
+        }
+
+        @JavascriptInterface
+        public void showPrivacy(final int id) {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    showPrivacyForm(id);
+                }
+            });
+        }
     }
 
     private WebView findWebView(View v) {
@@ -612,7 +663,7 @@ public class AdsBoot extends ContentProvider implements Application.ActivityLife
 
     private void attachBridge(Activity a) {
         try {
-            if (interId.length() == 0 && rewId.length() == 0 && !(custom && bannerId.length() > 0)) return;
+            if (interId.length() == 0 && rewId.length() == 0 && !(custom && bannerId.length() > 0) && !ump) return;
             WebView w = findWebView(a.findViewById(android.R.id.content));
             if (w == null) return;
             if (webRef != null && webRef.get() == w) return;

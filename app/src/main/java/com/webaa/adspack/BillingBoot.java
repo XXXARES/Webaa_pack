@@ -77,6 +77,7 @@ public class BillingBoot extends ContentProvider implements Application.Activity
     private WeakReference<Activity> cur;
     private WeakReference<WebView> webRef;
     private int pendingJs = -1;
+    private final java.util.Map<String, Integer> consuming = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
     private String pendingId = "";
 
     @Override
@@ -272,6 +273,18 @@ public class BillingBoot extends ContentProvider implements Application.Activity
             });
         }
 
+        /** Sayfaya henuz teslim edilmemis, tuketilmis satin almalar. */
+        @JavascriptInterface
+        public void pending(final int id, final String arg) {
+            reply(id, pendingList());
+        }
+
+        /** Sayfa urunu verdi: kuyruktan sil. */
+        @JavascriptInterface
+        public void ack(final String token) {
+            queueRemove(token);
+        }
+
         @JavascriptInterface
         public void owned(final int id, final String arg) {
             ui.post(new Runnable() {
@@ -296,6 +309,120 @@ public class BillingBoot extends ContentProvider implements Application.Activity
                 }
             });
         }
+    }
+
+    // ---------------------------------------------------------------- teslimat kuyrugu
+    // Tuketilen urun, sayfa "aldim" diyene kadar telefonda saklanir; uygulama kapansa da kaybolmaz.
+
+    private synchronized JSONObject queueLoad() {
+        try {
+            return new JSONObject(prefs.getString("queue", "{}"));
+        } catch (Throwable t) {
+            return new JSONObject();
+        }
+    }
+
+    private synchronized void queuePut(String token, String pid, boolean consumed) {
+        try {
+            JSONObject q = queueLoad();
+            JSONObject old = q.optJSONObject(token);
+            boolean ok = consumed || (old != null && old.optBoolean("ok"));
+            q.put(token, new JSONObject().put("id", pid).put("ok", ok));
+            prefs.edit().putString("queue", q.toString()).commit();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private synchronized void queueRemove(String token) {
+        try {
+            JSONObject q = queueLoad();
+            q.remove(token);
+            prefs.edit().putString("queue", q.toString()).commit();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private synchronized String pendingList() {
+        JSONArray out = new JSONArray();
+        try {
+            JSONObject q = queueLoad();
+            java.util.Iterator<String> it = q.keys();
+            while (it.hasNext()) {
+                String t = it.next();
+                JSONObject o = q.optJSONObject(t);
+                if (o != null && o.optBoolean("ok")) out.put(new JSONObject().put("token", t).put("id", o.optString("id")));
+            }
+        } catch (Throwable ignored) {
+        }
+        return out.toString();
+    }
+
+    private void notifyPending() {
+        if (ui == null) return;
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    WebView w = webRef == null ? null : webRef.get();
+                    if (w != null) w.evaluateJavascript("window.__webaaIapPending&&window.__webaaIapPending()", null);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    /** Tuketim yanitı alinamadan kapanmis kayitlar: artik Google'da sahip gorunmuyorsa tuketilmistir. */
+    private void settleQueue(List<Purchase> all) {
+        try {
+            Set<String> held = new HashSet<String>();
+            for (Purchase p : all) held.add(p.getPurchaseToken());
+            JSONObject q = queueLoad();
+            List<String> keys = new ArrayList<String>();
+            java.util.Iterator<String> it = q.keys();
+            while (it.hasNext()) keys.add(it.next());
+            for (String t : keys) {
+                JSONObject o = q.optJSONObject(t);
+                if (o != null && !o.optBoolean("ok") && !held.contains(t) && !consuming.containsKey(t)) queuePut(t, o.optString("id"), true);
+            }
+            notifyPending();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Ayni satin alma iki kez tuketilmesin; bekleyen sayfa istegi (js) kaybolmasin. */
+    private void consume(final String token, final String pid, int js) {
+        Integer waiting = consuming.get(token);
+        if (waiting != null) {
+            if (js >= 0) consuming.put(token, js);
+            return;
+        }
+        consuming.put(token, js);
+        queuePut(token, pid, false);
+        client.consumeAsync(ConsumeParams.newBuilder().setPurchaseToken(token).build(), (res, tk) -> {
+            boolean ok = res.getResponseCode() == BillingClient.BillingResponseCode.OK;
+            if (ok) queuePut(token, pid, true);
+            if (ui == null) return;
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    Integer w = consuming.remove(token);
+                    int target = w == null ? -1 : w;
+                    if (target < 0) {
+                        if (ok) notifyPending();
+                        return;
+                    }
+                    if (!ok) {
+                        fail(target, pid, "consume_failed");
+                        return;
+                    }
+                    try {
+                        reply(target, new JSONObject().put("purchased", true).put("id", pid).put("consumed", true).put("token", token).toString());
+                    } catch (Throwable t) {
+                        notifyPending();
+                    }
+                }
+            });
+        });
     }
 
     private Activity curAct() {
@@ -437,10 +564,7 @@ public class BillingBoot extends ContentProvider implements Application.Activity
         }
         if (removeAds.contains(pid)) setNoAds(true);
         if (consumable.contains(pid)) {
-            client.consumeAsync(ConsumeParams.newBuilder().setPurchaseToken(p.getPurchaseToken()).build(), (res, token) -> {
-                if (res.getResponseCode() == BillingClient.BillingResponseCode.OK) done(js, pid, true);
-                else if (js >= 0) fail(js, pid, "consume_failed");
-            });
+            consume(p.getPurchaseToken(), pid, js);
         } else if (!p.isAcknowledged()) {
             client.acknowledgePurchase(AcknowledgePurchaseParams.newBuilder().setPurchaseToken(p.getPurchaseToken()).build(), res -> {
                 if (res.getResponseCode() == BillingClient.BillingResponseCode.OK) done(js, pid, false);
@@ -475,7 +599,7 @@ public class BillingBoot extends ContentProvider implements Application.Activity
 
     /** Acilista: yarim kalmis tuketilebilir satin almalari tuketir, onaylanmamislari onaylar, reklam kaldirma durumunu gunceller. */
     private void sync() {
-        queryOwned((all, good) -> {
+        queryOwned((all, good) -> ui.post(() -> {
             try {
                 boolean has = false;
                 for (Purchase p : all) {
@@ -485,9 +609,10 @@ public class BillingBoot extends ContentProvider implements Application.Activity
                     if (consumable.contains(pid) || !p.isAcknowledged()) process(p, -1);
                 }
                 if (has || good) setNoAds(has);
+                if (good) settleQueue(all);
             } catch (Throwable ignored) {
             }
-        });
+        }));
     }
 
     // ---------------------------------------------------------------- WebView ve etkinlik
@@ -542,7 +667,15 @@ public class BillingBoot extends ContentProvider implements Application.Activity
 
     @Override
     public void onActivityResumed(Activity a) {
-        if (isMain(a)) onMain(a);
+        if (!isMain(a)) return;
+        onMain(a);
+        // bekleyen odeme uygulama acikken onaylanmis olabilir
+        try {
+            connect(ok -> {
+                if (ok && pendingJs < 0) sync();
+            });
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override

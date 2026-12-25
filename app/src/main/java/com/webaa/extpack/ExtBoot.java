@@ -8,6 +8,8 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
 import android.content.pm.PackageInfo;
 import android.database.Cursor;
 import android.net.Uri;
@@ -59,6 +61,7 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
     private boolean bg = false;
     private boolean bridge = false;
     private boolean cleanUa = false;
+    private volatile String torchId = null;
     private boolean link = false;
     private String dlScheme = "";
     private String dlHost = "";
@@ -700,6 +703,12 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
             } catch (Throwable e) { return "{}"; }
         }
 
+        /** Feneri kamera izni istemeden yakar/sondurur (CameraManager.setTorchMode). */
+        @JavascriptInterface
+        public boolean torch(boolean on) {
+            return bridge && setTorch(act, on);
+        }
+
         @JavascriptInterface
         public void exitApp() {
             if (!bridge) return;
@@ -765,7 +774,35 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
     }
     @Override public void onActivityStopped(Activity a) { }
     @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { }
-    @Override public void onActivityDestroyed(Activity a) { Iam.close(a); Upd.close(a); }
+    private boolean setTorch(Context c, boolean on) {
+        try {
+            CameraManager cm = (CameraManager) c.getSystemService(Context.CAMERA_SERVICE);
+            String id = torchId;
+            if (id == null) {
+                for (String one : cm.getCameraIdList()) {
+                    CameraCharacteristics ch = cm.getCameraCharacteristics(one);
+                    Boolean flash = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                    Integer face = ch.get(CameraCharacteristics.LENS_FACING);
+                    if (flash != null && flash && face != null && face == CameraCharacteristics.LENS_FACING_BACK) {
+                        id = one;
+                        break;
+                    }
+                }
+            }
+            if (id == null) return false;
+            cm.setTorchMode(id, on);
+            torchId = on ? id : null;
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @Override public void onActivityDestroyed(Activity a) {
+        Iam.close(a);
+        Upd.close(a);
+        if (torchId != null && MAIN.equals(a.getClass().getName()) && !a.isChangingConfigurations()) setTorch(a, false);
+    }
 
     @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) { return null; }
     @Override public String getType(Uri u) { return null; }
