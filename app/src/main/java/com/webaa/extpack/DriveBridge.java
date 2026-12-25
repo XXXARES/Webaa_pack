@@ -31,6 +31,48 @@ public class DriveBridge {
             }, null);
     }
 
+    @JavascriptInterface public void notify(String title, String text, int pct, boolean busy, String cancel) {
+        if (android.os.Build.VERSION.SDK_INT < 26) return;
+        if (android.os.Build.VERSION.SDK_INT >= 33 && a.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != 0) {
+            a.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7302); return;
+        }
+        listen();
+        android.app.NotificationManager nm = (android.app.NotificationManager) a.getSystemService("notification");
+        nm.createNotificationChannel(new android.app.NotificationChannel("webaa_backup", "Webaa Backup", 2));
+        android.app.Notification.Builder b = new android.app.Notification.Builder(a, "webaa_backup")
+            .setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle(title).setContentText(text)
+            .setOngoing(busy).setOnlyAlertOnce(true).setAutoCancel(!busy);
+        Intent open = a.getPackageManager().getLaunchIntentForPackage(a.getPackageName());
+        b.setContentIntent(android.app.PendingIntent.getActivity(a, 7303, open, android.app.PendingIntent.FLAG_IMMUTABLE));
+        if (busy) {
+            b.setProgress(100, Math.max(pct, 0), pct < 0);
+            Intent i = new Intent(a.getPackageName() + ".BACKUP_CANCEL").setPackage(a.getPackageName());
+            b.addAction(new android.app.Notification.Action.Builder((android.graphics.drawable.Icon) null, cancel,
+                android.app.PendingIntent.getBroadcast(a, 7304, i, android.app.PendingIntent.FLAG_IMMUTABLE)).build());
+        }
+        nm.notify(7305, b.build());
+    }
+
+    @JavascriptInterface public void clearNotify() {
+        ((android.app.NotificationManager) a.getSystemService("notification")).cancel(7305);
+    }
+
+    private static boolean listening;
+    private void listen() {
+        if (listening) return;
+        listening = true;
+        android.content.BroadcastReceiver r = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context c, Intent i) {
+                if (current != null) current.a.runOnUiThread(() -> current.w.evaluateJavascript("window.__drvCancel&&__drvCancel()", null));
+            }
+        };
+        android.content.IntentFilter f = new android.content.IntentFilter(a.getPackageName() + ".BACKUP_CANCEL");
+        if (android.os.Build.VERSION.SDK_INT >= 33) a.getApplicationContext().registerReceiver(r, f, 4);
+        else a.getApplicationContext().registerReceiver(r, f);
+    }
+
+    @JavascriptInterface public void change() { a.getSharedPreferences("webaa", 0).edit().remove("drvAcc").apply(); token(""); }
+
     @JavascriptInterface public String account() { return saved(); }
 
     @JavascriptInterface public void token(final String old) {
