@@ -241,7 +241,7 @@ public class ExtBoot extends ContentProvider implements Application.ActivityLife
                     if (ua != null) w.getSettings().setUserAgentString(ua.replace("; wv)", ")").replace("Version/4.0 ", ""));
                 } catch (Throwable ignored) {}
             }
-            if (bio) w.addJavascriptInterface(new BioBridge(a, w), "WebaaBioNative");
+            w.addJavascriptInterface(new DriveBridge(a, w), "WebaaDrive"); if (bio) w.addJavascriptInterface(new BioBridge(a, w), "WebaaBioNative");
             if (notif || fcm || bridge) w.addJavascriptInterface(new Js(a), "WebaaAndroid");
             if (edge) {
                 w.addJavascriptInterface(new Insets(), "WebaaInsetsNative");
