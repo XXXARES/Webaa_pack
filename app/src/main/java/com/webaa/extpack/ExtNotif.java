@@ -39,8 +39,8 @@ final class ExtNotif {
         if (Build.VERSION.SDK_INT < 26) return;
         try {
             NotificationManager m = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (m != null && m.getNotificationChannel(CH) == null) {
-                m.createNotificationChannel(new NotificationChannel(CH, "Bildirimler", NotificationManager.IMPORTANCE_HIGH));
+            if (m != null) {
+                m.createNotificationChannel(new NotificationChannel(CH, ("tr".equals(java.util.Locale.getDefault().getLanguage()) ? "Bildirimler" : "Notifications"), NotificationManager.IMPORTANCE_HIGH));
             }
         } catch (Throwable ignored) {
         }
@@ -88,8 +88,8 @@ final class ExtNotif {
         if (Build.VERSION.SDK_INT < 26) return;
         try {
             NotificationManager m = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (m != null && m.getNotificationChannel(CHP) == null) {
-                NotificationChannel ch = new NotificationChannel(CHP, "\u0130lerleme", NotificationManager.IMPORTANCE_LOW);
+            if (m != null) {
+                NotificationChannel ch = new NotificationChannel(CHP, ("tr".equals(java.util.Locale.getDefault().getLanguage()) ? "\u0130lerleme" : "Progress"), NotificationManager.IMPORTANCE_LOW);
                 ch.setSound(null, null);
                 ch.enableVibration(false);
                 m.createNotificationChannel(ch);

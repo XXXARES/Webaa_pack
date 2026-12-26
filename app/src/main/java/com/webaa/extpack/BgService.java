@@ -75,7 +75,7 @@ public class BgService extends Service {
             } else {
                 pinned = true;
                 if (Build.VERSION.SDK_INT >= 26 && nm != null) {
-                    nm.createNotificationChannel(new NotificationChannel(CH, "Arka plan", NotificationManager.IMPORTANCE_LOW));
+                    nm.createNotificationChannel(new NotificationChannel(CH, ("tr".equals(java.util.Locale.getDefault().getLanguage()) ? "Arka plan" : "Background"), NotificationManager.IMPORTANCE_LOW));
                 }
                 Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
                 if (open == null) open = new Intent();

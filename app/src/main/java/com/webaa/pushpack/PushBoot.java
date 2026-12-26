@@ -68,7 +68,7 @@ public class PushBoot extends ContentProvider {
     static void channel(Context c) {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Bildirimler", NotificationManager.IMPORTANCE_DEFAULT));
+        if (nm != null) nm.createNotificationChannel(new NotificationChannel(CHANNEL, ("tr".equals(java.util.Locale.getDefault().getLanguage()) ? "Bildirimler" : "Notifications"), NotificationManager.IMPORTANCE_DEFAULT));
     }
 
     static void show(Context c, String title, String body, String url, Bitmap picture) {

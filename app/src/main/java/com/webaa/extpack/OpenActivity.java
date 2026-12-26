@@ -19,6 +19,7 @@ public class OpenActivity extends Activity {
             // Push baglantisi, bildirime kapaliyken dokunulmus gibi ayni kurallarla acilir (Links)
             if (u != null && getIntent().getBooleanExtra("push", false)) ExtBoot.pendingLink = u;
             else if (safe(u)) ExtBoot.pendingUrl = u.trim();
+            if (getIntent() != null && getIntent().getBooleanExtra("backup", false)) DriveBridge.openBackup();
             Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
             if (i != null) startActivity(i);
         } catch (Throwable ignored) {

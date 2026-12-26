@@ -40,10 +40,15 @@ public class DriveBridge {
         android.app.NotificationManager nm = (android.app.NotificationManager) a.getSystemService("notification");
         nm.createNotificationChannel(new android.app.NotificationChannel("webaa_backup", "Webaa Backup", 2));
         android.app.Notification.Builder b = new android.app.Notification.Builder(a, "webaa_backup")
-            .setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle(title).setContentText(text)
+            .setContentTitle(title).setContentText(text)
             .setOngoing(busy).setOnlyAlertOnce(true).setAutoCancel(!busy);
-        Intent open = a.getPackageManager().getLaunchIntentForPackage(a.getPackageName());
-        b.setContentIntent(android.app.PendingIntent.getActivity(a, 7303, open, android.app.PendingIntent.FLAG_IMMUTABLE));
+        // Yukleme surerken hareketli ok, bitince uygulamanin kendi durum cubugu simgesi
+        if (busy) b.setSmallIcon(android.R.drawable.stat_sys_upload);
+        else b.setSmallIcon(ExtNotif.statIcon(a, a.getApplicationInfo().icon));
+        // Dokununca uygulama Yedekleme ekraninda acilir
+        Intent open = new Intent(a, OpenActivity.class).putExtra("backup", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        b.setContentIntent(android.app.PendingIntent.getActivity(a, 7303, open,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE));
         if (busy) {
             b.setProgress(100, Math.max(pct, 0), pct < 0);
             Intent i = new Intent(a.getPackageName() + ".BACKUP_CANCEL").setPackage(a.getPackageName());
@@ -51,6 +56,21 @@ public class DriveBridge {
                 android.app.PendingIntent.getBroadcast(a, 7304, i, android.app.PendingIntent.FLAG_IMMUTABLE)).build());
         }
         nm.notify(7305, b.build());
+    }
+
+    private static boolean pendingOpen;
+
+    static void openBackup() {
+        pendingOpen = true;
+        final DriveBridge c = current;
+        if (c != null) c.a.runOnUiThread(() -> c.w.evaluateJavascript("window.__openBk&&__openBk()", null));
+    }
+
+    /* Bildirime dokunuldu mu: sayfa bir kez okur (uygulama kapaliyken dokunulduysa acilista) */
+    @JavascriptInterface public boolean takeOpen() {
+        boolean p = pendingOpen;
+        pendingOpen = false;
+        return p;
     }
 
     @JavascriptInterface public void clearNotify() {
