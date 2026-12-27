@@ -219,7 +219,7 @@ public class BillingBoot extends ContentProvider implements Application.Activity
             List<ProductDetails.SubscriptionOfferDetails> o = d.getSubscriptionOfferDetails();
             if (o != null && !o.isEmpty()) {
                 List<ProductDetails.PricingPhase> ph = o.get(0).getPricingPhases().getPricingPhaseList();
-                if (!ph.isEmpty()) return ph.get(0).getFormattedPrice();
+                if (!ph.isEmpty()) return ph.get(ph.size() - 1).getFormattedPrice(); // son asama: asil fiyat (deneme degil)
             }
         } catch (Throwable ignored) {
         }
@@ -269,6 +269,23 @@ public class BillingBoot extends ContentProvider implements Application.Activity
                 @Override
                 public void run() {
                     startPurchase(id, pid);
+                }
+            });
+        }
+
+        /** Google Play'in abonelik yonetimi ekrani. */
+        @JavascriptInterface
+        public void manage(final String pid) {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        String u = "https://play.google.com/store/account/subscriptions?package=" + app.getPackageName();
+                        if (pid != null && pid.length() > 0) u += "&sku=" + Uri.encode(pid);
+                        app.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(u))
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                    } catch (Throwable ignored) {
+                    }
                 }
             });
         }
